@@ -347,7 +347,7 @@ function DriverPacks() {
           <div className="row" style={{ gap: 10 }}>
             <input className="input" placeholder={st('pack.search')} style={{ width: 200 }} value={q}
               onChange={e => { setQ(e.target.value); packPager.setPage(1); }}/>
-            <Select value={catFilter} onChange={v => { setCatFilter(v); packPager.setPage(1); }} style={{ width: 130 }}
+            <Select value={catFilter} onChange={v => { setCatFilter(v); packPager.setPage(1); }} style={{ width: "auto", minWidth: 130 }}
               options={[{ value: 'all', label: st('category.all') }, ...categoryOptions()]}/>
             {(q || catFilter !== 'all') && <span className="chip">{filteredPacks.length} / {packs.length}</span>}
           </div>

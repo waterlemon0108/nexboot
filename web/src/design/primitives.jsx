@@ -75,7 +75,7 @@ function Pager({ page, size, total, onPage, onSize, sizes = PAGE_SIZES }) {
     <div className="pager">
       <span className="meta" style={{ marginRight: "auto" }}>{t("primitives.total", { n: total })}</span>
       <Select aria-label={t("primitives.pageSize")} value={String(size)} onChange={v => onSize(Number(v))}
-        options={sizes.map(n => ({ value: String(n), label: t("primitives.perPage", { n }) }))} style={{ width: 96 }}/>
+        options={sizes.map(n => ({ value: String(n), label: t("primitives.perPage", { n }) }))} style={{ width: "auto", minWidth: 96 }}/>
       <button className="btn" disabled={page <= 1} onClick={() => onPage(page - 1)}>{t("primitives.prev")}</button>
       <span className="mono" style={{ fontSize: 13, color: "var(--fg-mute)" }}>{page} / {pages}</span>
       <button className="btn" disabled={page >= pages} onClick={() => onPage(page + 1)}>{t("primitives.next")}</button>

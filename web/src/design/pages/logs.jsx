@@ -119,8 +119,8 @@ function PageLogs() {
 
       <div className="card" style={{ padding: "10px 14px", display: "flex", alignItems: "center", gap: 10, flexWrap: "wrap" }}>
         <SearchBox value={q} onChange={setQ} onSubmit={apply} placeholder={isOp ? t("logs.opPlaceholder") : t("logs.loginPlaceholder")}/>
-        {isOp && <Select value={moduleF} onChange={v => { setModuleF(v); setPage(1); }} options={[{ value: "", label: t("logs.allModules") }, ...MODULES.map(([id, value]) => ({ value, label: t(`logs.moduleName.${id}`) }))]} style={{ width: 130 }}/>}
-        <Select value={statusF} onChange={v => { setStatusF(v); setPage(1); }} options={[{ value: "", label: t("logs.allStatus") }, { value: "ok", label: t("logs.ok") }, { value: "err", label: t("logs.failed") }]} style={{ width: 110 }}/>
+        {isOp && <Select value={moduleF} onChange={v => { setModuleF(v); setPage(1); }} options={[{ value: "", label: t("logs.allModules") }, ...MODULES.map(([id, value]) => ({ value, label: t(`logs.moduleName.${id}`) }))]} style={{ width: "auto", minWidth: 130 }}/>}
+        <Select value={statusF} onChange={v => { setStatusF(v); setPage(1); }} options={[{ value: "", label: t("logs.allStatus") }, { value: "ok", label: t("logs.ok") }, { value: "err", label: t("logs.failed") }]} style={{ width: "auto", minWidth: 110 }}/>
         <button className="btn" onClick={() => apply()}><Icons.Search size={12}/> {t("logs.query")}</button>
         <div style={{ flex: 1 }}/>
         <span className="meta">{t("logs.total", { n: total })}</span>

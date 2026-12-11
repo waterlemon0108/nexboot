@@ -230,7 +230,7 @@ function PageGroups() {
     <div className="fade-in" style={{ display: "flex", flexDirection: "column", gap: 14 }}>
       <div className="card" style={{ padding: 14, display: "flex", alignItems: "center", gap: 12 }}>
         <SearchBox value={search} onChange={setSearch} placeholder={st("searchPlaceholder")} width={280}/>
-        <span className="chip">{st("chipGroups", { n: groups.length })}</span>
+        <span className="chip">{st("chipGroups", { n: groups.length, count: groups.length })}</span>
         <span className="chip emerald">{st("chipOnline", { n: groups.reduce((s, g) => s + onlineOf(g.ID), 0) })}</span>
         <span className="chip">{st("chipCapacity", { n: groups.reduce((s, g) => s + (g.ClientMax || 0), 0) })}</span>
         <div style={{ marginLeft: "auto", display: "flex", gap: 8 }}>
@@ -259,14 +259,14 @@ function PageGroups() {
                   <Icons.Group size={20}/>
                 </div>
                 <div style={{ flex: 1, minWidth: 0 }}>
-                  <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
-                    <span style={{ fontSize: 14, fontWeight: 600 }}>{g.Name}</span>
+                  <div style={{ display: "flex", alignItems: "center", gap: "4px 8px", flexWrap: "wrap" }}>
+                    <span className="ellip" style={{ fontSize: 14, fontWeight: 600, maxWidth: "100%" }}>{g.Name}</span>
                     {g.IsDefault && <span className="chip cyan">{st("defaultChip")}</span>}
                     {/* 不显示分组 ID：机器生成，操作者用不上，名称已能区分。 */}
                   </div>
-                  {/* 单行显示，过长截断不换行，避免在词中间折行。 */}
-                  <div className="mono meta" style={{ marginTop: 3, whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis", display: "flex", alignItems: "center", gap: 6 }}>
-                    <span>{g.StartIP} → {ipRangeEnd(g.StartIP, g.ClientMax)}</span>
+                  {/* IP 区间自身不断行；放不下时网络状态标签整枚换到下一行，避免腰斩胶囊边框。 */}
+                  <div style={{ marginTop: 4, display: "flex", flexWrap: "wrap", alignItems: "center", gap: "4px 6px" }}>
+                    <span className="mono meta" style={{ whiteSpace: "nowrap" }}>{g.StartIP} → {ipRangeEnd(g.StartIP, g.ClientMax)}</span>
                     {(() => { const net = netMeta(netStatusOf(g)); return net?.text ? <span className={`chip ${net.chip}`} title={net.chip === "rose" ? st("net.blockedCardTitle") : ""}>{net.text}</span> : null; })()}
                   </div>
                 </div>
@@ -300,7 +300,7 @@ function PageGroups() {
               </div>
 
               <div style={{ padding: "10px 16px", borderTop: "1px solid var(--line-soft)", display: "flex", gap: 8, justifyContent: "flex-end", flexWrap: "wrap" }}>
-                {!!failingModels?.[g.ID]?.length && <button className="btn" onClick={() => goto("models", { profileId: failingModels[g.ID][0].profile_id })}><span className="dot err"/>{st("modelsFailed", { n: failingModels[g.ID].length })}</button>}
+                {!!failingModels?.[g.ID]?.length && <button className="btn" onClick={() => goto("models", { profileId: failingModels[g.ID][0].profile_id })}><span className="dot err"/>{st("modelsFailed", { n: failingModels[g.ID].length, count: failingModels[g.ID].length })}</button>}
                 <button className="btn" onClick={() => goto("terminals", { groupId: g.ID })}><Icons.Eye size={12}/> {st("viewClients")}</button>
                 {netStatusOf(g) === "blocked" && <button className="btn primary" onClick={() => openFix(g)}>{st("fixNetwork")}</button>}
                 {!g.IsDefault && <button className="btn" onClick={() => onSetDefault(g)}>{st("setDefault")}</button>}

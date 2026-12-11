@@ -361,13 +361,13 @@ function PageStorage() {
           { value: "all", label: st("all") },
           { value: "online", label: st("health.online") },
           { value: "abnormal", label: st("abnormal") },
-        ]} style={{ width: 120 }}/>
+        ]} style={{ width: "auto", minWidth: 120 }}/>
         <span className="lbl">{st("type")}</span>
         <Select value={filterRole} onChange={setFilterRole} aria-label={st("filterType")} options={[
           { value: "all", label: st("all") },
           { value: "data", label: st("poolRole.data") },
           { value: "backup", label: st("poolRole.backup") },
-        ]} style={{ width: 120 }}/>
+        ]} style={{ width: "auto", minWidth: 120 }}/>
         <div style={{ flex: 1 }}/>
         <button className="btn ghost icon" onClick={() => load()} title={st("refresh")} aria-label={st("refresh")}><Icons.Refresh size={13}/></button>
         {atPoolLimit && <span className="hint">{st("poolLimitHint")}</span>}

@@ -521,9 +521,9 @@ function PageImages() {
         onPick={(imageId, configId) => setRedPick({ imageId, configId })}/>}
 
       {tab === "images" && <div className="row" style={{ gap: 8 }}>
-        <Select aria-label={im("filterPurpose")} value={purposeF} onChange={setPurposeF} style={{ width: 140 }}
+        <Select aria-label={im("filterPurpose")} value={purposeF} onChange={setPurposeF} style={{ width: "auto", minWidth: 140 }}
           options={[{ value: "all", label: im("allPurposes") }, { value: "system", label: purposeText("system") }, { value: "data", label: purposeText("data") }]}/>
-        <Select aria-label={im("filterOs")} value={osF} onChange={setOsF} style={{ width: 130 }}
+        <Select aria-label={im("filterOs")} value={osF} onChange={setOsF} style={{ width: "auto", minWidth: 130 }}
           options={[{ value: "all", label: im("allSystems") }, { value: "windows", label: "Windows" }, { value: "linux", label: "Linux" }]}/>
         <SearchBox value={q} onChange={setQ} placeholder={im("searchImages")}/>
       </div>}
@@ -598,7 +598,7 @@ function PageImages() {
           <>
             <div className="row" style={{ gap: 10, marginBottom: 12, fontSize: 13 }}>
               <span className="lbl">{im("purposeLabel")}</span>
-              <Select value={purposeOf(selImage)} aria-label={im("purposeAria")} onChange={setPurpose} style={{ width: 160 }}
+              <Select value={purposeOf(selImage)} aria-label={im("purposeAria")} onChange={setPurpose} style={{ width: "auto", minWidth: 160 }}
                 options={[{ value: "system", label: purposeText("system") }, { value: "data", label: purposeText("data") }]}/>
               <span className="hint">{im("purposeLocked", { origin: selImage.Origin === "blank" ? im("originBlank") : im("originImported") })}</span>
             </div>

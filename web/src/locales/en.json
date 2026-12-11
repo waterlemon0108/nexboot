@@ -374,8 +374,8 @@
     "pickPoolFirst": "Open a pool from the Storage pools list first",
     "goSelect": "Choose one",
     "unspecified": "Unassigned",
-    "unitPool": "",
-    "unitDisk": "",
+    "unitPool": "pools",
+    "unitDisk": "disks",
     "subCluster": "{{online}} online · {{nodes}} servers",
     "subUnread": " · {{n}} unread",
     "subOnline": "{{online}} online",
@@ -608,7 +608,6 @@
     "deleteAsk": "Delete group {{name}}?",
     "enumSep": ", ",
     "searchPlaceholder": "Search group name / IP range",
-    "chipGroups": "{{n}} groups",
     "chipOnline": "{{n}} online",
     "chipCapacity": "{{n}} client capacity",
     "refresh": "Refresh now",
@@ -624,7 +623,6 @@
     "capacityTitle": "Maximum number of clients this group can hold",
     "systemDisk": "System disk",
     "dataDisk": "Data disk",
-    "modelsFailed": "{{n}} hardware models failed to boot",
     "viewClients": "View clients",
     "fixNetwork": "Move onto server subnet",
     "setDefault": "Set as default",
@@ -714,7 +712,11 @@
     "probeFailed": "Check failed: {{error}}",
     "pingOk": "Ping {{ip}} from the server: reachable{{rtt}} ✓",
     "pingRtt": " ({{ms}} ms)",
-    "pingBad": "Cannot ping {{ip}} from the server. Clients may not get an address. Ask the network admin to check the DHCP relay (helper-address {{host}}) on that VLAN's layer-3 interface and the route back to the server (ignore this if the switch blocks ping)."
+    "pingBad": "Cannot ping {{ip}} from the server. Clients may not get an address. Ask the network admin to check the DHCP relay (helper-address {{host}}) on that VLAN's layer-3 interface and the route back to the server (ignore this if the switch blocks ping).",
+    "chipGroups_one": "{{n}} group",
+    "chipGroups_other": "{{n}} groups",
+    "modelsFailed_one": "{{n}} hardware model failed to boot",
+    "modelsFailed_other": "{{n}} hardware models failed to boot"
   },
   "ha": {
     "title": "High availability",
@@ -1776,13 +1778,15 @@
       "dnsmasq": "DHCP / PXE boot",
       "iscsi": "Client disks",
       "zfs": "Storage",
-      "ndiskless": "Control service"
+      "ndiskless": "Control service",
+      "keepalived": "High availability"
     },
     "svcLabel": {
       "dnsmasq": "DNSMASQ · DHCP/TFTP/PXE",
       "iscsi": "iSCSI Target · LIO",
       "zfs": "ZFS · storage",
-      "ndiskless": "ndiskless · control / boot"
+      "ndiskless": "ndiskless · control / boot",
+      "keepalived": "keepalived · high availability"
     }
   },
   "settings": {

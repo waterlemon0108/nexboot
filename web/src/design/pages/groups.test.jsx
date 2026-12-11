@@ -430,4 +430,20 @@ describe('分组页', () => {
     expect(screen.queryByRole('button', { name: '新建分组' })).toBeNull();
     expect(screen.queryByText('暂无分组')).toBeNull();
   });
+
+  it('英文模式下网络状态标签支持换行且不继承等宽字体，单复数正确', async () => {
+    await i18n.changeLanguage('en');
+    stubApi({
+      getNetwork: async () => ({ ...NETWORK, allow_cross_subnet: true }),
+      listGroups: async () => list([{ ID: 'g-1', Name: 'Hall A', StartIP: '10.20.1.101', ClientMax: 20, Netmask: '255.255.255.0', Gateway: '10.20.1.1', SystemImageID: 'isharedisk', SystemConfigID: 'isharedisk_default' }]),
+      failingModels: async () => ({ 'g-1': [{ profile_id: 'h-1', profile_name: 'Intel I226-V', config_id: 'isharedisk_default', terminals: 1 }] }),
+    });
+    renderPage();
+    const chip = await screen.findByText('Cross-subnet · relay');
+    expect(chip.closest('.mono')).toBeNull();
+    expect(chip.parentElement.style.flexWrap).toBe('wrap');
+    expect(chip.parentElement.style.overflow).not.toBe('hidden');
+    expect(screen.getByText('1 group')).toBeTruthy();
+    expect(screen.getByText('1 hardware model failed to boot')).toBeTruthy();
+  });
 });
