@@ -91,6 +91,24 @@ func TestBootEndpoint(t *testing.T) {
 	}
 }
 
+func TestBootCodedFailureStaysPlainText(t *testing.T) {
+	cause := errs.Tag(errors.New("还原点 r1 的快照在存储池上已丢失，客户机无法从它开机"), "apiErr.b5842bee67", map[string]string{"a0": "r1"})
+	service := &fakeBootService{err: cause}
+	router := NewRouter(slog.New(slog.NewTextHandler(io.Discard, nil)), nil, Services{Boot: service})
+	rec := httptest.NewRecorder()
+	router.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/boot?mac=aa:bb", nil))
+	body := rec.Body.String()
+	if rec.Code != http.StatusInternalServerError {
+		t.Fatalf("status = %d body = %q", rec.Code, body)
+	}
+	if strings.Contains(rec.Header().Get("Content-Type"), "json") || strings.Contains(body, `"code"`) || strings.Contains(body, "apiErr") {
+		t.Fatalf("iPXE got JSON: type=%s body=%q", rec.Header().Get("Content-Type"), body)
+	}
+	if !strings.Contains(body, "还原点 r1 的快照在存储池上已丢失，客户机无法从它开机") {
+		t.Fatalf("body = %q", body)
+	}
+}
+
 func TestBootChecksTheClientsFirmwareAgainstTheImage(t *testing.T) {
 	service := &fakeBootService{script: "#!ipxe\n"}
 	router := NewRouter(slog.New(slog.NewTextHandler(io.Discard, nil)), nil, Services{Boot: service})

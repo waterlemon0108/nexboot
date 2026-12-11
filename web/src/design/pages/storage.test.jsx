@@ -7,6 +7,7 @@ import { StoreProvider } from '../store.jsx';
 import { ConfirmProvider } from '../overlay.jsx';
 import { PageStorage } from './storage.jsx';
 import { fmtDateTime } from '../../lib/format.js';
+import i18n from '../../i18n.js';
 
 // 销毁会带走池上全部镜像、配置、还原点和克隆且无法恢复，销毁与建池的护栏都要有测试。
 
@@ -273,6 +274,15 @@ describe('存储页的集群口径', () => {
 describe('存储页', () => {
   beforeEach(() => stubApi());
   afterEach(() => vi.restoreAllMocks());
+
+  it('列表文案跟着当前语言走', async () => {
+    await i18n.changeLanguage('en');
+    renderPage();
+    expect(await screen.findByRole('button', { name: 'Create storage pool' })).toBeTruthy();
+    expect(screen.getByText('Total capacity')).toBeTruthy();
+    expect(screen.queryByText('总容量')).toBeNull();
+    expect(screen.getByText('Stripe')).toBeTruthy();
+  });
 
   // 池行标出用途，运维靠它分辨哪个池是哪个。
   it('池行标出数据池、备份池和未指定', async () => {

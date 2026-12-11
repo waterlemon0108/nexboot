@@ -14,6 +14,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/tianwei/diskless/internal/control/errs"
 	"github.com/tianwei/diskless/internal/domain"
 	"github.com/tianwei/diskless/internal/storage"
 	"github.com/tianwei/diskless/internal/store"
@@ -238,6 +239,12 @@ func TestDeleteRefusesEnvironmentInUse(t *testing.T) {
 		t.Fatalf("在用的环境要点名拒绝：%v", err)
 	}
 	svc.InUse = nil
+	svc.InUseClient = func(context.Context, string) (string, error) { return "前台02", nil }
+	err = svc.Delete(ctx, env.ID)
+	if code, args := errs.Code(err); code != "apiErr.11425a776e" || args["a0_code"] != "errPhrase.peTaskForClient" || !strings.Contains(args["a0_args"], "前台02") {
+		t.Fatalf("InUseClient code=%q args=%+v", code, args)
+	}
+	svc.InUseClient = nil
 	if err := svc.Delete(ctx, env.ID); err != nil {
 		t.Fatal(err)
 	}

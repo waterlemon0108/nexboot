@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 
+	"github.com/tianwei/diskless/internal/control/errs"
 	"github.com/tianwei/diskless/internal/storage"
 )
 
@@ -79,7 +80,7 @@ func (a *Agent) ExtractWinRE(ctx context.Context, req storage.ExtractWinREReq) (
 	err := withEachPartition(ctx, r, a.zfs.VolumePath(dataset), func(mounts []mountedFS) error {
 		files, ok := findWinRE(mounts)
 		if !ok {
-			return fmt.Errorf("镜像里没有恢复环境（Winre.wim），请上传用 ADK 生成的适配环境包")
+			return errs.Tag(fmt.Errorf("镜像里没有恢复环境（Winre.wim），请上传用 ADK 生成的适配环境包"), "apiErr.5327989ef6", nil)
 		}
 		if err := os.MkdirAll(req.DestDir, 0o755); err != nil {
 			return err

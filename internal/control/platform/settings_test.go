@@ -53,7 +53,7 @@ func TestImportDirWithoutPoolSaysCreateAPool(t *testing.T) {
 			t.Fatalf("%s：err=%v", name, err)
 		}
 		view, err := svc.Get(ctx)
-		if err != nil || view.ImportDir != "" || !strings.Contains(view.ImportDirError, "请先创建存储池") {
+		if err != nil || view.ImportDir != "" || !strings.Contains(view.ImportDirError, "请先创建存储池") || view.ImportDirErrorCode == "" {
 			t.Fatalf("%s：设置视图 %#v %v", name, view, err)
 		}
 	}

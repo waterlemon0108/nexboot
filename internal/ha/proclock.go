@@ -4,6 +4,8 @@ import (
 	"fmt"
 	"os"
 	"syscall"
+
+	"github.com/tianwei/diskless/internal/control/errs"
 )
 
 // AcquireProcessLock 对 path 加排他 flock，已被其他进程（或本进程第二次）持有时拒绝：
@@ -15,7 +17,7 @@ func AcquireProcessLock(path string) (release func(), err error) {
 	}
 	if err := syscall.Flock(int(f.Fd()), syscall.LOCK_EX|syscall.LOCK_NB); err != nil {
 		_ = f.Close()
-		return nil, fmt.Errorf("已有 ndiskless 实例在运行（锁 %s 被占用），本实例退出", path)
+		return nil, errs.Tag(fmt.Errorf("已有 ndiskless 实例在运行（锁 %s 被占用），本实例退出", path), "apiErr.1e9223d11d", map[string]string{"a0": fmt.Sprintf("%s", path)})
 	}
 	_ = os.Truncate(path, 0)
 	fmt.Fprintf(f, "%d\n", os.Getpid())

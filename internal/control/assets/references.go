@@ -2,6 +2,7 @@ package assets
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"sort"
@@ -42,7 +43,7 @@ func EnsureSuperAvailable(ctx context.Context, st store.Store, target domain.Ter
 	}
 	targetGroup, ok := groupsByID[target.GroupID]
 	if !ok {
-		return errs.NotFound("分组 " + target.GroupID + " 不存在")
+		return errs.Tag(errs.NotFound("分组 "+target.GroupID+" 不存在"), "apiErr.9a4ad62e6a", map[string]string{"a0": fmt.Sprintf("%s", target.GroupID)})
 	}
 	disks, err := st.GroupDisks().List(ctx)
 	if err != nil {
@@ -145,7 +146,7 @@ func superModeRefusal(terminal domain.Terminal, action string) error {
 	if who == "" {
 		who = formatMAC(terminal.MAC)
 	}
-	return errs.Conflict(fmt.Sprintf("请先取消超管机「%s」的超管，再%s（要保留改动，先关机后点「关机后存还原点」）", who, action))
+	return errs.Tag(errs.Conflict(fmt.Sprintf("请先取消超管机「%s」的超管，再%s（要保留改动，先关机后点「关机后存还原点」）", who, action)), "apiErr.2e45e2ed0a", map[string]string{"a0": who, "a1": action, "a1_code": actionPhraseCode(action)})
 }
 
 func refuseSuperGroupChange(ctx context.Context, st store.Store, groupID, action string) error {
@@ -262,15 +263,42 @@ func (ix refIndex) clonesUsingConfig(id string) []domain.ClientClone {
 	return out
 }
 
+type userPhraseItem struct {
+	Code string            `json:"code"`
+	Args map[string]string `json:"args,omitempty"`
+	Text string            `json:"text"`
+}
+
+func encodeUserPhraseItems(items []userPhraseItem) ([]string, string) {
+	seen := make(map[string]bool, len(items))
+	texts := make([]string, 0, len(items))
+	deduped := make([]userPhraseItem, 0, len(items))
+	for _, it := range items {
+		if seen[it.Text] {
+			continue
+		}
+		seen[it.Text] = true
+		texts = append(texts, it.Text)
+		deduped = append(deduped, it)
+	}
+	raw, _ := json.Marshal(deduped)
+	return texts, string(raw)
+}
+
 // describeConfigUsers 点名仍绑定该配置的对象，供操作者照着先解绑。
 func (ix refIndex) describeConfigUsers(id string) []string {
+	texts, _ := ix.describeConfigUserItems(id)
+	return texts
+}
+
+func (ix refIndex) describeConfigUserItems(id string) ([]string, string) {
 	groupNames := make(map[string]string, len(ix.groups))
 	for _, group := range ix.groups {
 		groupNames[group.ID] = group.Name
 	}
-	var users []string
+	var items []userPhraseItem
 	for _, group := range ix.groupsUsingConfig(id) {
-		users = append(users, "分组 "+group.Name)
+		items = append(items, userPhraseItem{Code: "errPhrase.userGroup", Args: map[string]string{"name": group.Name}, Text: "分组 " + group.Name})
 	}
 	for _, disk := range ix.disks {
 		if disk.ConfigID != id {
@@ -280,24 +308,34 @@ func (ix refIndex) describeConfigUsers(id string) []string {
 		if name == "" {
 			name = disk.GroupID
 		}
-		users = append(users, "分组 "+name+" 的数据盘 "+disk.MountTarget)
+		items = append(items, userPhraseItem{
+			Code: "errPhrase.userDisk",
+			Args: map[string]string{"name": name, "mount": disk.MountTarget},
+			Text: "分组 " + name + " 的数据盘 " + disk.MountTarget,
+		})
 	}
 	for _, clone := range ix.clonesUsingConfig(id) {
-		users = append(users, "客户机 "+formatMAC(clone.TerminalMAC))
+		mac := formatMAC(clone.TerminalMAC)
+		items = append(items, userPhraseItem{Code: "errPhrase.userClient", Args: map[string]string{"mac": mac}, Text: "客户机 " + mac})
 	}
-	return users
+	return encodeUserPhraseItems(items)
 }
 
 // describeImageUsers 点名仍绑定该镜像的对象，措辞与 describeConfigUsers 一致。
 func (ix refIndex) describeImageUsers(id string, configIDs, reductionIDs []string) []string {
+	texts, _ := ix.describeImageUserItems(id, configIDs, reductionIDs)
+	return texts
+}
+
+func (ix refIndex) describeImageUserItems(id string, configIDs, reductionIDs []string) ([]string, string) {
 	groupNames := make(map[string]string, len(ix.groups))
 	for _, group := range ix.groups {
 		groupNames[group.ID] = group.Name
 	}
-	var users []string
+	var items []userPhraseItem
 	for _, group := range ix.groups {
 		if group.SystemImageID == id {
-			users = append(users, "分组 "+group.Name)
+			items = append(items, userPhraseItem{Code: "errPhrase.userGroup", Args: map[string]string{"name": group.Name}, Text: "分组 " + group.Name})
 		}
 	}
 	for _, disk := range ix.disks {
@@ -308,7 +346,11 @@ func (ix refIndex) describeImageUsers(id string, configIDs, reductionIDs []strin
 		if name == "" {
 			name = disk.GroupID
 		}
-		users = append(users, "分组 "+name+" 的数据盘 "+disk.MountTarget)
+		items = append(items, userPhraseItem{
+			Code: "errPhrase.userDisk",
+			Args: map[string]string{"name": name, "mount": disk.MountTarget},
+			Text: "分组 " + name + " 的数据盘 " + disk.MountTarget,
+		})
 	}
 	cfgSet := make(map[string]bool, len(configIDs))
 	for _, cfg := range configIDs {
@@ -320,10 +362,18 @@ func (ix refIndex) describeImageUsers(id string, configIDs, reductionIDs []strin
 	}
 	for _, clone := range ix.clones {
 		if cfgSet[clone.ConfigID] || redSet[clone.ReductionID] {
-			users = append(users, "客户机 "+formatMAC(clone.TerminalMAC))
+			mac := formatMAC(clone.TerminalMAC)
+			items = append(items, userPhraseItem{Code: "errPhrase.userClient", Args: map[string]string{"mac": mac}, Text: "客户机 " + mac})
 		}
 	}
-	return dedupe(users)
+	return encodeUserPhraseItems(items)
+}
+
+// blockerPhrase 是一句操作指引：text 是中文原文，code 是翻译键。
+type blockerPhrase struct {
+	code string
+	text string
+	args map[string]string
 }
 
 // blocked 把哨兵错误（供调用方和传输层分类）与面向操作者的文案配对。
@@ -331,25 +381,90 @@ func (ix refIndex) describeImageUsers(id string, configIDs, reductionIDs []strin
 type blockedError struct {
 	sentinel error
 	msg      string
+	code     string
+	args     map[string]string
+	parts    []errs.Part
 }
 
 func (e blockedError) Error() string { return e.msg }
 func (e blockedError) Is(target error) bool {
 	return target == e.sentinel || errors.Is(e.sentinel, target)
 }
+func (e blockedError) ErrorCode() string            { return e.code }
+func (e blockedError) ErrorArgs() map[string]string { return e.args }
+func (e blockedError) ErrorParts() []errs.Part      { return e.parts }
 
 func blocked(sentinel error, msg string) error {
+	return blockedCoded(sentinel, "", msg, nil)
+}
+
+func blockedCoded(sentinel error, code, msg string, args map[string]string) error {
 	if msg == "" {
 		return sentinel
 	}
-	return blockedError{sentinel: sentinel, msg: msg}
+	return blockedError{sentinel: sentinel, msg: msg, code: code, args: args}
+}
+
+func blockedPhrases(sentinel error, phrases []blockerPhrase) error {
+	if len(phrases) == 0 {
+		return sentinel
+	}
+	texts := make([]string, len(phrases))
+	parts := make([]errs.Part, len(phrases))
+	for i, p := range phrases {
+		texts[i] = p.text
+		args := p.args
+		if args == nil {
+			args = map[string]string{}
+		}
+		parts[i] = errs.Part{Code: p.code, Args: args}
+	}
+	e := blockedError{sentinel: sentinel, msg: strings.Join(texts, "；"), parts: parts}
+	if len(phrases) == 1 {
+		e.code = phrases[0].code
+		e.args = phrases[0].args
+	} else {
+		clauses := make([]userPhraseItem, len(phrases))
+		for i, p := range phrases {
+			clauses[i] = userPhraseItem{Code: p.code, Args: p.args, Text: p.text}
+		}
+		if raw, err := json.Marshal(clauses); err == nil {
+			e.code = "errPhrase.clauses"
+			e.args = map[string]string{"clauses": string(raw)}
+		}
+	}
+	return e
 }
 
 // explainBlockers 把占用数据集翻译成操作指引。阻塞种类不同（健康检查会自己结束、fork 配置要删、
 // 运行中的机器要关），每类各用一句，不能笼统写成「请删除这些」。subject 是被阻塞的对象，如「该配置」。
 func explainBlockers(ctx context.Context, st store.Store, datasets []string, subject string) string {
+	return joinBlockerPhrases(explainBlockerPhrases(ctx, st, datasets, subject))
+}
+
+func joinBlockerPhrases(phrases []blockerPhrase) string {
+	texts := make([]string, 0, len(phrases))
+	for _, p := range phrases {
+		texts = append(texts, p.text)
+	}
+	return strings.Join(texts, "；")
+}
+
+func blockerSubject(subject string) string {
+	switch subject {
+	case "该镜像":
+		return "image"
+	case "该还原点":
+		return "point"
+	default:
+		return "config"
+	}
+}
+
+func explainBlockerPhrases(ctx context.Context, st store.Store, datasets []string, subject string) []blockerPhrase {
 	var inspecting, exporting bool
-	var configs, clients, supers, superModes, identities, others []string
+	var configs, clients, supers, superModes, identities []string
+	var otherItems []userPhraseItem
 	for _, dataset := range datasets {
 		carrier := storage.Classify(storage.DatasetID(dataset))
 		switch carrier.Kind {
@@ -360,7 +475,12 @@ func explainBlockers(ctx context.Context, st store.Store, datasets []string, sub
 		case storage.CarrierSuper:
 			supers = append(supers, formatMAC(carrier.MAC))
 		case storage.CarrierAdapt:
-			others = append(others, "客户机 "+formatMAC(carrier.MAC)+" 的机型适配盘")
+			mac := formatMAC(carrier.MAC)
+			otherItems = append(otherItems, userPhraseItem{
+				Code: "errPhrase.clientAdaptDisk",
+				Args: map[string]string{"mac": mac},
+				Text: "客户机 " + mac + " 的机型适配盘",
+			})
 		case storage.CarrierIdentity:
 			// 能清的身份层已由 splitIdentityCaches 挑走；超管机的不能清，清理会连带超管盘。
 			if t, err := st.Terminals().GetByMAC(ctx, carrier.MAC); err == nil && t.IsSuper {
@@ -374,37 +494,51 @@ func explainBlockers(ctx context.Context, st store.Store, datasets []string, sub
 			if cfg, err := st.Configs().Get(ctx, carrier.Name); err == nil {
 				configs = append(configs, cfg.Name)
 			} else {
-				others = append(others, carrier.Name)
+				otherItems = append(otherItems, userPhraseItem{Text: carrier.Name})
 			}
 		}
 	}
-	// 每行先写该做什么再列对象，操作者不必理解池的拓扑。
-	var parts []string
+	// 每行先写该做什么再列对象，操作者不必理解池的拓扑。中文原文保持原句，翻译键另给。
+	var phrases []blockerPhrase
+	add := func(code, text string, args map[string]string) {
+		phrases = append(phrases, blockerPhrase{code: code, text: text, args: args})
+	}
 	if inspecting {
-		parts = append(parts, "镜像体检正在进行，请稍后重试")
+		add("assetErr.blocked.inspect", "镜像体检正在进行，请稍后重试", nil)
 	}
 	if exporting {
-		parts = append(parts, "还原点正在导出或另存为新镜像，请等任务结束后重试")
+		add("assetErr.blocked.export", "还原点正在导出或另存为新镜像，请等任务结束后重试", nil)
 	}
 	if len(configs) > 0 {
-		parts = append(parts, fmt.Sprintf("请先删除由%s派生出的配置：%s", subject, strings.Join(dedupe(configs), "、")))
+		names := strings.Join(dedupe(configs), "、")
+		add("assetErr.blocked.fork."+blockerSubject(subject), fmt.Sprintf("请先删除由%s派生出的配置：%s", subject, names), map[string]string{"names": names})
 	}
 	if len(clients) > 0 {
-		parts = append(parts, "请先关闭正在使用的客户机："+strings.Join(dedupe(clients), "、"))
+		names := strings.Join(dedupe(clients), "、")
+		add("assetErr.blocked.clients", "请先关闭正在使用的客户机："+names, map[string]string{"names": names})
 	}
 	if len(supers) > 0 {
-		parts = append(parts, "请先关闭正在使用的超管机："+strings.Join(dedupe(supers), "、"))
+		names := strings.Join(dedupe(supers), "、")
+		add("assetErr.blocked.supers", "请先关闭正在使用的超管机："+names, map[string]string{"names": names})
 	}
 	if len(identities) > 0 {
-		parts = append(parts, "请先关闭这些客户机，关机满 5 分钟后重试："+strings.Join(dedupe(identities), "、"))
+		names := strings.Join(dedupe(identities), "、")
+		add("assetErr.blocked.identities", "请先关闭这些客户机，关机满 5 分钟后重试："+names, map[string]string{"names": names})
 	}
 	if len(superModes) > 0 {
-		parts = append(parts, "请先结束超管机的超管模式（保存或放弃）："+strings.Join(dedupe(superModes), "、"))
+		names := strings.Join(dedupe(superModes), "、")
+		add("assetErr.blocked.superModes", "请先结束超管机的超管模式（保存或放弃）："+names, map[string]string{"names": names})
 	}
-	if len(others) > 0 {
-		parts = append(parts, "请先清理仍在占用的对象："+strings.Join(dedupe(others), "、"))
+	if len(otherItems) > 0 {
+		texts, itemsJSON := encodeUserPhraseItems(otherItems)
+		names := strings.Join(texts, "、")
+		args := map[string]string{"names": names}
+		if itemsJSON != "" {
+			args["names_items"] = itemsJSON
+		}
+		add("assetErr.blocked.other", "请先清理仍在占用的对象："+names, args)
 	}
-	return strings.Join(parts, "；")
+	return phrases
 }
 
 // splitIdentityCaches 从占用数据集里分出关机客户机的身份层：身份层是开机时按还原点生成的缓存，
@@ -509,7 +643,8 @@ func nodeLayers(ctx context.Context, st store.Store, reductionIDs []string, sent
 		layers[v.LayerServerID] = append(layers[v.LayerServerID], red.ConfigID+"@"+strings.TrimPrefix(red.Name, "@"))
 	}
 	if len(busy) > 0 {
-		return nil, blocked(sentinel, "请先关闭这些客户机，关机满 5 分钟后重试："+strings.Join(dedupe(busy), "、"))
+		names := strings.Join(dedupe(busy), "、")
+		return nil, blockedCoded(sentinel, "errPhrase.shutDownWait5", "请先关闭这些客户机，关机满 5 分钟后重试："+names, map[string]string{"clients": names})
 	}
 	return layers, nil
 }
@@ -520,7 +655,7 @@ func clearNodeLayers(ctx context.Context, router *place.Router, layers map[strin
 		return nil
 	}
 	if router == nil {
-		return errs.Conflict("请先配置身份层所在节点的路由，再重试删除")
+		return errs.Tag(errs.Conflict("请先配置身份层所在节点的路由，再重试删除"), "apiErr.57f4daa477", nil)
 	}
 	ids := make([]string, 0, len(layers))
 	for id := range layers {
@@ -537,7 +672,9 @@ func clearNodeLayers(ctx context.Context, router *place.Router, layers map[strin
 			return storage.ErrNotImplemented
 		}
 		if _, err := host.ReleaseIdentityLayers(ctx, dedupe(layers[h.ServerID])); err != nil {
-			return errs.Conflict(fmt.Sprintf("节点「%s」的身份层没有清掉，请确认客户机已关机后重试：%s", h.ServerID, zfs.OperatorMessage(err)))
+			args := map[string]string{"a0": h.ServerID}
+			zfs.EmbedFailure(args, "a1", err)
+			return errs.Tag(errs.Conflict(fmt.Sprintf("节点「%s」的身份层没有清掉，请确认客户机已关机后重试：%s", h.ServerID, zfs.OperatorMessage(err))), "apiErr.a234871fb6", args)
 		}
 	}
 	return nil
@@ -553,7 +690,9 @@ func clearIdentityCaches(ctx context.Context, agent storage.StorageAgent, macs [
 		return storage.ErrNotImplemented
 	}
 	if _, err := host.ReleaseIdentityLayers(ctx, sources); err != nil {
-		return errs.Conflict(fmt.Sprintf("身份层没有清掉，请确认客户机已关机后重试：%s", zfs.OperatorMessage(err)))
+		args := map[string]string{}
+		zfs.EmbedFailure(args, "a0", err)
+		return errs.Tag(errs.Conflict(fmt.Sprintf("身份层没有清掉，请确认客户机已关机后重试：%s", zfs.OperatorMessage(err))), "apiErr.f14e1eda23", args)
 	}
 	return nil
 }

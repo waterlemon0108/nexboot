@@ -1,5 +1,7 @@
 // 存储池管理页。后端不提供的指标（吞吐、L2ARC 命中率等）直接不显示，不编造。
 import React from 'react';
+import { useTranslation } from 'react-i18next';
+import i18n from '../../i18n.js';
 import { Icons } from '../icons.jsx';
 import { useStore } from '../store.jsx';
 import { Modal, useConfirm } from '../overlay.jsx';
@@ -7,40 +9,52 @@ import { Field, Select, TableState, StatCard, SegFilter } from '../primitives.js
 import { api } from '../../lib/api.js';
 import { useResource, useMutation } from '../../lib/hooks.js';
 import { fmtCap } from '../../lib/format.js';
+import { textFromCode } from '../../lib/text.js';
 import { PoolVolumes } from './storage-volumes.jsx';
 const { useState, useEffect } = React;
 
-const ROLE_LABEL = { data: "存储盘", read_cache: "读缓存", write_cache: "写缓存", special: "元数据盘", spare: "热备盘" };
-// ZFS 后台正在对池做的操作。
-const OP_LABEL = { resilver: "重建中", remove: "迁移中" };
+function st(key, opts) {
+  return i18n.t(`storage.${key}`, opts);
+}
+
+function raidzLimitNote(pool) {
+  if (pool.RaidzExpandable) return st("raidzNoRemove") + st("raidzCanExpand");
+  const note = textFromCode(pool.RaidzExpandCode, pool.RaidzExpandArgs, pool.RaidzExpandNote);
+  return st("raidzNoRemove") + (note ? st("sentenceStop") + note : "");
+}
+
+function roleLabel(role) {
+  return i18n.exists(`storage.role.${role}`) ? st(`role.${role}`) : (role || "");
+}
+
+function opLabel(op) {
+  return i18n.exists(`storage.op.${op}`) ? st(`op.${op}`) : (op || "");
+}
 
 // 池的用途：数据池存放全部镜像、配置和客户机克隆；备份池是本地备份的目标；
 // 两者都不是的池等待在备份设置里指定。
-const POOL_ROLE = {
-  data: { cls: "cyan", text: "数据池", hint: "镜像、配置和客户机克隆都存放在这个池" },
-  backup: { cls: "violet", text: "备份池", hint: "本地备份的目标池（在备份设置中选择）" },
-};
+function poolRole(role) {
+  if (role !== "data" && role !== "backup") return null;
+  return { cls: role === "data" ? "cyan" : "violet", text: st(`poolRole.${role}`), hint: st(`poolRole.${role}Hint`) };
+}
 const roleRank = (p) => (p.Role === "data" ? 0 : p.Role === "backup" ? 1 : 2);
 
 // 布局建池后无法更改（除非重建），所以每个选项在选之前就说明代价。
-const LAYOUTS = {
-  mirror: { label: "镜像（RAID1）", desc: "每 2（或 3）块盘互为完整副本，再在组间条带。读性能与条带相当、写减半；每组可坏 1 块。推荐用于数据池。" },
-  stripe: { label: "条带", desc: "容量最大、读写最快，但没有冗余：任一块盘损坏，池里全部数据丢失。只适合测试环境。" },
-  raidz1: { label: "raidz1", desc: "一块校验盘，可坏 1 块。随机 IO 只有一块盘的水平，不能移盘；重建慢。" },
-  raidz2: { label: "raidz2", desc: "两块校验盘，可坏 2 块。容量优先、随机 IO 弱、不能移盘，适合备份池。" },
-  raidz3: { label: "raidz3", desc: "三块校验盘，可坏 3 块。同 raidz2，冗余更高、容量更少。" },
-};
+function layoutMeta(id) {
+  if (!i18n.exists(`storage.layout.${id}`)) return null;
+  return { label: st(`layout.${id}`), desc: st(`layout.${id}Desc`) };
+}
 const LAYOUT_ORDER = ["mirror", "stripe", "raidz1", "raidz2", "raidz3"];
 const RAIDZ_PARITY = { raidz1: 1, raidz2: 2, raidz3: 3 };
 
 // 提交前按 zpool 的命名规则检查：字母开头，之后只能是字母、数字、_ - . :；
 // 不能是 vdev 关键字（如 mirrors 会被 ZFS 以 name is reserved 拒绝），也不能是 c<数字> 形式的设备名。
 function poolNameProblem(name) {
-  if (!/^[A-Za-z]/.test(name)) return "池名要以字母开头，例如 tank、data-pool";
-  if (!/^[A-Za-z0-9_.:-]+$/.test(name)) return "池名只能包含字母、数字和 _ - . :";
+  if (!/^[A-Za-z]/.test(name)) return st("nameStart");
+  if (!/^[A-Za-z0-9_.:-]+$/.test(name)) return st("nameChars");
   const lower = name.toLowerCase();
-  if (/^(mirror|raidz|draid|spare)/.test(lower) || lower === "log") return `${name} 是 ZFS 保留名（mirror / raidz / draid / spare 开头及 log 都不能作池名），请换一个`;
-  if (/^c[0-9]/.test(lower)) return `${name} 不能作池名：ZFS 不允许 c 加数字开头的名字`;
+  if (/^(mirror|raidz|draid|spare)/.test(lower) || lower === "log") return st("nameReserved", { name });
+  if (/^c[0-9]/.test(lower)) return st("nameDevice", { name });
   return "";
 }
 
@@ -50,9 +64,9 @@ function layoutLabel(pool) {
   const layout = pool.Layout || "stripe";
   if (layout === "mirror") {
     const groups = (pool.Groups || []).filter(g => g.Role === "data" && g.Kind === "mirror").length;
-    return groups ? `镜像（RAID1）×${groups}` : `镜像（RAID1）${pool.GroupWidth || 2} 路`;
+    return groups ? st("layout.mirrorGroups", { n: groups }) : st("layout.mirrorWays", { width: pool.GroupWidth || 2 });
   }
-  return (LAYOUTS[layout] || {}).label || layout;
+  return layoutMeta(layout)?.label || layout;
 }
 
 // poolPlan 按后端的规则校验所选磁盘与布局，写明还差几块，并预估容量
@@ -64,36 +78,36 @@ function poolPlan(layout, width, disks) {
   const sizes = disks.map(d => Number(d.Size || 0));
   const min = (arr) => arr.reduce((m, v) => (m == null || v < m ? v : m), null) || 0;
   if (layout === "stripe") {
-    return { ok: true, message: `条带 ${n} 块 ≈ ${fmtCap(sizes.reduce((a, b) => a + b, 0))} 可用 · 无冗余` };
+    return { ok: true, message: st("planStripe", { n, size: fmtCap(sizes.reduce((a, b) => a + b, 0)) }) };
   }
   if (layout === "mirror") {
     if (n < width || n % width !== 0) {
-      return { ok: false, message: `镜像池按 ${width} 块一组，请再选 ${width - (n % width)} 块（已选 ${n} 块）` };
+      return { ok: false, message: st("planMirrorNeed", { width, more: width - (n % width), n }) };
     }
     let total = 0;
     for (let i = 0; i < n; i += width) total += min(sizes.slice(i, i + width));
-    return { ok: true, message: `镜像 ${n / width} 组 ≈ ${fmtCap(total)} 可用 · 每组可坏 ${width - 1} 块` };
+    return { ok: true, message: st("planMirrorOk", { groups: n / width, size: fmtCap(total), bad: width - 1 }) };
   }
   const parity = RAIDZ_PARITY[layout] || 0;
   const need = parity + 2;
-  if (n < need) return { ok: false, message: `${layout} 至少 ${need} 块盘，请再选 ${need - n} 块（已选 ${n} 块）` };
-  return { ok: true, message: `${layout} ≈ ${fmtCap((n - parity) * min(sizes) * 0.9)} 可用 · 可坏 ${parity} 块` };
+  if (n < need) return { ok: false, message: st("planRaidzNeed", { layout, need, more: need - n, n }) };
+  return { ok: true, message: st("planRaidzOk", { layout, size: fmtCap((n - parity) * min(sizes) * 0.9), parity }) };
 }
 
 function healthMeta(h) {
   const up = String(h || "").toUpperCase();
-  if (up === "ONLINE") return { cls: "emerald", dot: "live", text: "在线" };
-  if (up === "DEGRADED") return { cls: "amber", dot: "warn", text: "降级" };
-  if (up === "AVAIL") return { cls: "emerald", dot: "live", text: "待命" }; // 热备盘，待命
-  if (up === "INUSE") return { cls: "amber", dot: "warn", text: "顶替中" }; // 热备盘，正在顶替故障盘
-  if (up === "" || up === "PENDING") return { cls: "", dot: "cyan", text: "处理中" };
-  if (up === "MISSING") return { cls: "rose", dot: "err", text: "未找到", title: "本机上已找不到该池" };
+  if (up === "ONLINE") return { cls: "emerald", dot: "live", text: st("health.online") };
+  if (up === "DEGRADED") return { cls: "amber", dot: "warn", text: st("health.degraded") };
+  if (up === "AVAIL") return { cls: "emerald", dot: "live", text: st("health.avail") }; // 热备盘，待命
+  if (up === "INUSE") return { cls: "amber", dot: "warn", text: st("health.inuse") }; // 热备盘，正在顶替故障盘
+  if (up === "" || up === "PENDING") return { cls: "", dot: "cyan", text: st("health.pending") };
+  if (up === "MISSING") return { cls: "rose", dot: "err", text: st("health.missing"), title: st("health.missingTitle") };
   // 其余都是故障；ZFS 原词留在悬停里，便于搜索。
-  if (up === "FAULTED") return { cls: "rose", dot: "err", text: "故障", title: h };
-  if (up === "OFFLINE") return { cls: "rose", dot: "err", text: "已离线", title: h };
-  if (up === "UNAVAIL") return { cls: "rose", dot: "err", text: "不可用", title: h };
-  if (up === "REMOVED") return { cls: "rose", dot: "err", text: "已拔出", title: h };
-  if (up === "SUSPENDED") return { cls: "rose", dot: "err", text: "已暂停", title: h };
+  if (up === "FAULTED") return { cls: "rose", dot: "err", text: st("health.faulted"), title: h };
+  if (up === "OFFLINE") return { cls: "rose", dot: "err", text: st("health.offline"), title: h };
+  if (up === "UNAVAIL") return { cls: "rose", dot: "err", text: st("health.unavail"), title: h };
+  if (up === "REMOVED") return { cls: "rose", dot: "err", text: st("health.removed"), title: h };
+  if (up === "SUSPENDED") return { cls: "rose", dot: "err", text: st("health.suspended"), title: h };
   return { cls: "rose", dot: "err", text: h };
 }
 
@@ -132,6 +146,7 @@ function poolWriter(node) {
 }
 
 function PageStorage() {
+  const { t } = useTranslation();
   const store = useStore();
   const conf = useConfirm();
   const [tab, setTab] = useState("pools"); // pools | detail
@@ -205,15 +220,15 @@ function PageStorage() {
   const hasData = nodePools.find(p => p.Role === "data");
   const hasBackup = nodePools.find(p => p.Role !== "data");
   const roleChoices = [
-    !hasData && { value: "data", label: POOL_ROLE.data.text },
-    !hasBackup && { value: "backup", label: POOL_ROLE.backup.text },
+    !hasData && { value: "data", label: poolRole("data").text },
+    !hasBackup && { value: "backup", label: poolRole("backup").text },
   ].filter(Boolean);
   const createRole = roleChoices.length === 1 ? roleChoices[0].value
     : roleChoices.some(o => o.value === form.role) ? form.role : "";
-  const roleHint = hasData && hasBackup ? `这台已有数据池 ${hasData.Name} 和备份池 ${hasBackup.Name}，不能再创建`
-    : hasData ? `这台已有数据池 ${hasData.Name}，只能建备份池`
-    : hasBackup ? `这台已有备份池 ${hasBackup.Name}，只能建数据池`
-    : "数据池存放镜像、配置和客户机克隆；备份池是本地备份的目标";
+  const roleHint = hasData && hasBackup ? st("roleHintBoth", { data: hasData.Name, backup: hasBackup.Name })
+    : hasData ? st("roleHintData", { name: hasData.Name })
+    : hasBackup ? st("roleHintBackup", { name: hasBackup.Name })
+    : st("roleHintNone");
 
   const pickedDisks = form.disks.map(path => disks.find(d => d.Path === path) || { Path: path, Size: 0 });
   const groupWidth = form.layout === "mirror" ? (form.group_width || 2) : 1;
@@ -221,32 +236,32 @@ function PageStorage() {
 
   const doCreate = async () => {
     const name = form.name.trim();
-    if (!createRole) { store.toast("请选择存储池类型", "err"); return; }
-    if (!name) { store.toast("请输入池名称", "err"); return; }
-    if (/\s/.test(name)) { store.toast("池名不能包含空格", "err"); return; }
+    if (!createRole) { store.toast(st("pickRole"), "err"); return; }
+    if (!name) { store.toast(st("pickName"), "err"); return; }
+    if (/\s/.test(name)) { store.toast(st("nameSpace"), "err"); return; }
     const nameProblem = poolNameProblem(name);
     if (nameProblem) { store.toast(nameProblem, "err"); return; }
-    if (!form.disks.length) { store.toast("请至少选择一块磁盘", "err"); return; }
+    if (!form.disks.length) { store.toast(st("pickDisk"), "err"); return; }
     if (!plan.ok) { store.toast(plan.message, "err"); return; }
     const body = { name, disks: form.disks, layout: form.layout, group_width: groupWidth, role: createRole };
     const target = clustered && form.node && form.node !== selfNodeID ? form.node : "";
     // 最后确认一次：条带没有冗余；建在别的机器上不容易察觉。
     const stripe = form.layout === "stripe";
     if (stripe || target) {
-      const where = target ? `将在 ${nodeLabel(target)} 上创建存储池 ${name}，使用磁盘：${form.disks.join("、")}。` : "";
-      const risk = stripe ? `条带布局无冗余：任一磁盘故障，${name} 中的全部镜像、配置、还原点及客户机克隆将丢失且无法恢复。确认以条带布局创建？` : "";
+      const where = target ? st("createWhere", { where: nodeLabel(target), name, disks: form.disks.join("、") }) : "";
+      const risk = stripe ? st("createRisk", { name }) : "";
       const sure = await conf.ask({
-        title: stripe ? "条带布局没有冗余" : "在其他服务器上创建",
+        title: stripe ? st("stripeTitle") : st("remoteTitle"),
         message: [where, risk].filter(Boolean).join("\n"),
-        danger: stripe, confirmText: stripe ? "仍要创建" : "创建",
+        danger: stripe, confirmText: stripe ? st("createAnyway") : st("create"),
       });
       if (!sure) return;
     }
     const ok = await run(
       () => (target ? api.clusterCreatePool(target, body) : api.createPool(body)),
-      (target ? `存储池 ${name} 已提交到 ${nodeLabel(target)} 执行，结果见任务列表` : `存储池 ${name} 创建任务已提交（后台执行）`)
-        + (createRole === "data" ? "；建成后将自动重启服务以启用该数据池" : ""),
-      { reload: load, errMsg: "创建失败" });
+      (target ? st("submittedRemote", { name, where: nodeLabel(target) }) : st("submittedLocal", { name }))
+        + (createRole === "data" ? st("dataRestart") : ""),
+      { reload: load, errMsg: st("createFailed") });
     if (ok) setModal(null);
   };
 
@@ -255,18 +270,18 @@ function PageStorage() {
     const where = node ? nodeLabel(node) : "";
     // 集群里池名不唯一（几台都叫 tank），确认时输入的是目标节点地址而不是池名。
     const ok = isMissing(pool) ? await conf.ask({
-      title: "删除存储池记录",
-      message: `${where || "本机"}上已找不到 ${pool.Name}，将删除这条记录，不会改动任何磁盘。删除后可在该服务器上重新创建同名的池。`,
-      confirmText: "删除",
+      title: st("deleteRecordTitle"),
+      message: st("deleteRecord", { where: where || st("localMachine"), name: pool.Name }),
+      confirmText: st("delete"),
     }) : await conf.ask({
-      title: "销毁存储池",
+      title: st("destroyTitle"),
       message: node
-        ? `销毁 ${where} 上的 ${pool.Name}，将删除该池及其全部数据（镜像、配置、还原点、客户机克隆），且无法恢复。\n这台不是你正在使用的服务器，请核对地址后再继续。`
-        : `销毁 ${pool.Name} 将删除该池及其全部数据（镜像、配置、还原点、客户机克隆），且无法恢复。`,
-      danger: true, confirmText: "销毁", typeToConfirm: node ? where : pool.Name,
+        ? st("destroyRemote", { where, name: pool.Name })
+        : st("destroyLocal", { name: pool.Name }),
+      danger: true, confirmText: st("destroy"), typeToConfirm: node ? where : pool.Name,
     });
     if (!ok) return;
-    if (await run(() => poolWriter(node).deletePool(pool.ID), `存储池 ${pool.Name} 销毁任务已提交`, { reload: load, errMsg: "销毁失败" })) {
+    if (await run(() => poolWriter(node).deletePool(pool.ID), st("destroySubmitted", { name: pool.Name }), { reload: load, errMsg: st("destroyFailed") })) {
       setSelectedId(null);
       setTab("pools");
     }
@@ -283,7 +298,7 @@ function PageStorage() {
     : disks;
   // 读不到的节点的池容量无从得知，总量不完整；这条注解跟在总量数字后面，不单开横幅。
   const missing = unreachableNodes.length;
-  const partial = missing ? ` · 不含读不到的 ${missing} 台` : "";
+  const partial = missing ? st("partial", { n: missing }) : "";
   // 别的节点的池，加盘、换盘、加缓存都发往那台，选盘也要列那台自己的盘。
   const detailNode = remoteNodeOf(selected);
   const { data: detailDiskData, reload: reloadDetailDisks } = useResource(
@@ -302,15 +317,15 @@ function PageStorage() {
     <div className="fade-in" style={{ display: "flex", flexDirection: "column", gap: 16 }}>
       <div className="tabs" style={{ marginBottom: 0 }}>
         <div role="button" tabIndex={0} className={`tab ${tab === "pools" ? "active" : ""}`} onClick={() => setTab("pools")} onKeyDown={tabKey("pools")}>
-          存储池<span className="count">{pools.length}</span>
+          {st("tabPools")}<span className="count">{pools.length}</span>
         </div>
-        <div role="button" tabIndex={0} className={`tab ${tab === "detail" ? "active" : ""}`} onClick={() => setTab("detail")} onKeyDown={tabKey("detail")}>存储池详情</div>
+        <div role="button" tabIndex={0} className={`tab ${tab === "detail" ? "active" : ""}`} onClick={() => setTab("detail")} onKeyDown={tabKey("detail")}>{st("tabDetail")}</div>
       </div>
 
       {tab === "detail" && !selected && (
         <div className="card" style={{ padding: 36, textAlign: "center", fontSize: 13, color: "var(--fg-mute)" }}>
-          请先在「存储池」列表里点一个池
-          <button className="btn ghost" style={{ marginLeft: 8, padding: "3px 8px" }} onClick={() => setTab("pools")}>去选择</button>
+          {st("pickPoolFirst")}
+          <button className="btn ghost" style={{ marginLeft: 8, padding: "3px 8px" }} onClick={() => setTab("pools")}>{st("goSelect")}</button>
         </div>
       )}
 
@@ -319,7 +334,7 @@ function PageStorage() {
           nodes={clustered ? (cluster?.nodes || []) : []}
           serverLabel={clustered ? nodeLabel(selected.ServerID) : (selected.ServerID || "—")}
           missing={isMissing(selected)}
-          roleChip={POOL_ROLE[selected.Role] ? <span className={`chip ${POOL_ROLE[selected.Role].cls}`}>{POOL_ROLE[selected.Role].text}</span> : <span className="chip">未指定</span>}
+          roleChip={poolRole(selected.Role) ? <span className={`chip ${poolRole(selected.Role).cls}`}>{poolRole(selected.Role).text}</span> : <span className="chip">{st("unspecified")}</span>}
           statusChip={String(selected.Health).toUpperCase() !== "ONLINE" ? <span className={`chip ${healthMeta(selected.Health).cls}`}>{healthMeta(selected.Health).text}</span> : null}
           disksPanel={<PoolDisks pool={selected} freeDisks={freeDisks} onChanged={onDetailChanged}
             onDestroy={() => doDestroy(selected)} remoteNode={detailNode}/>}/>
@@ -328,37 +343,37 @@ function PageStorage() {
       {tab === "pools" && <>
       {/* 汇总统计，全部由池数据算出 */}
       <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(180px, 1fr))", gap: 12 }}>
-        <StatCard label="存储池" value={pools.length} unit="个" accent="cyan"
+        <StatCard label={st("tabPools")} value={pools.length} unit={st("unitPool")} accent="cyan"
           sub={clustered
-            ? `${onlineN} 在线 · ${nodes.length} 台服务器${missing ? ` · ${missing} 台读不到` : ""}`
-            : `${onlineN} 在线`}/>
-        <StatCard label="总容量" value={fmtCap(totalCap).split(" ")[0]} unit={fmtCap(totalCap).split(" ")[1] || ""} accent="violet"
-          sub={`${dataDiskN} 块存储盘${partial}`}/>
-        <StatCard label="已使用" value={fmtCap(totalUsed).split(" ")[0]} unit={fmtCap(totalUsed).split(" ")[1] || ""} accent="amber"
-          sub={`可用 ${fmtCap(totalCap - totalUsed)} · ${usePct}% 使用率${partial}`} pct={usePct}/>
-        <StatCard label="缓存盘" value={rcN + wcN} unit="块" accent="emerald" sub={`读 ${rcN} · 写 ${wcN}`}/>
+            ? `${st("subCluster", { online: onlineN, nodes: nodes.length })}${missing ? st("subUnread", { n: missing }) : ""}`
+            : st("subOnline", { online: onlineN })}/>
+        <StatCard label={st("totalCapacity")} value={fmtCap(totalCap).split(" ")[0]} unit={fmtCap(totalCap).split(" ")[1] || ""} accent="violet"
+          sub={`${st("dataDisks", { n: dataDiskN })}${partial}`}/>
+        <StatCard label={st("used")} value={fmtCap(totalUsed).split(" ")[0]} unit={fmtCap(totalUsed).split(" ")[1] || ""} accent="amber"
+          sub={`${st("usedSub", { free: fmtCap(totalCap - totalUsed), pct: usePct })}${partial}`} pct={usePct}/>
+        <StatCard label={st("cacheDisks")} value={rcN + wcN} unit={st("unitDisk")} accent="emerald" sub={st("cacheSub", { read: rcN, write: wcN })}/>
       </div>
 
       {/* 筛选栏 */}
       <div className="card" style={{ padding: "10px 14px", display: "flex", alignItems: "center", gap: 12 }}>
-        <span className="lbl">状态</span>
-        <Select value={filterHealth} onChange={setFilterHealth} aria-label="按状态筛选" options={[
-          { value: "all", label: "全部" },
-          { value: "online", label: "在线" },
-          { value: "abnormal", label: "异常" },
+        <span className="lbl">{st("status")}</span>
+        <Select value={filterHealth} onChange={setFilterHealth} aria-label={st("filterStatus")} options={[
+          { value: "all", label: st("all") },
+          { value: "online", label: st("health.online") },
+          { value: "abnormal", label: st("abnormal") },
         ]} style={{ width: 120 }}/>
-        <span className="lbl">类型</span>
-        <Select value={filterRole} onChange={setFilterRole} aria-label="按类型筛选" options={[
-          { value: "all", label: "全部" },
-          { value: "data", label: "数据池" },
-          { value: "backup", label: "备份池" },
+        <span className="lbl">{st("type")}</span>
+        <Select value={filterRole} onChange={setFilterRole} aria-label={st("filterType")} options={[
+          { value: "all", label: st("all") },
+          { value: "data", label: st("poolRole.data") },
+          { value: "backup", label: st("poolRole.backup") },
         ]} style={{ width: 120 }}/>
         <div style={{ flex: 1 }}/>
-        <button className="btn ghost icon" onClick={() => load()} title="立即刷新" aria-label="立即刷新"><Icons.Refresh size={13}/></button>
-        {atPoolLimit && <span className="hint">每个节点最多两个存储池（数据池 + 备份池）；扩容请给数据池加盘</span>}
+        <button className="btn ghost icon" onClick={() => load()} title={st("refresh")} aria-label={st("refresh")}><Icons.Refresh size={13}/></button>
+        {atPoolLimit && <span className="hint">{st("poolLimitHint")}</span>}
         <button className="btn primary" onClick={openCreate} disabled={atPoolLimit}
-          title={atPoolLimit ? "每个节点最多两个存储池（一个数据池、一个备份池）" : undefined}>
-          <Icons.Plus size={12}/> 创建存储池
+          title={atPoolLimit ? st("poolLimitTitle") : undefined}>
+          <Icons.Plus size={12}/> {st("createPool")}
         </button>
       </div>
 
@@ -366,8 +381,8 @@ function PageStorage() {
       <div className="card" style={{ padding: 0 }}>
         <table className="t">
           <thead><tr>
-            <th>池名</th><th>服务器</th><th>布局</th><th>容量</th><th>存储盘</th>
-            <th>读 / 写缓存</th><th>状态</th><th className="t-actions"></th>
+            <th>{st("colName")}</th><th>{st("colServer")}</th><th>{st("colLayout")}</th><th>{st("colCapacity")}</th><th>{st("colData")}</th>
+            <th>{st("colCache")}</th><th>{st("status")}</th><th className="t-actions"></th>
           </tr></thead>
           <tbody>
             {filtered.map((p) => {
@@ -377,20 +392,20 @@ function PageStorage() {
               return (
                 <tr key={p.ID} style={{ cursor: "pointer" }} onClick={() => openPool(p)}>
                   <td><div className="row"><Icons.Database size={14} style={{ color: "var(--cyan)" }}/><span className="mono" style={{ fontWeight: 600 }}>{p.Name}</span>{(() => {
-                    const role = POOL_ROLE[p.Role];
+                    const role = poolRole(p.Role);
                     return role
                       ? <span className={`chip ${role.cls}`} title={role.hint}>{role.text}</span>
-                      : <span className="chip" title="尚未指定用途；可在备份设置中选作备份池">未指定</span>;
+                      : <span className="chip" title={st("unspecifiedHint")}>{st("unspecified")}</span>;
                   })()}</div></td>
                   {/* 节点 ID 是 machine-id 的哈希，运维认不出；显示 IP。 */}
                   <td className="muted mono">{clustered ? nodeLabel(p.ServerID) : (p.ServerID || "—")}</td>
                   <td><span className={`chip ${(p.Layout || "stripe") === "stripe" ? "" : "cyan"}`}>{layoutLabel(p)}</span></td>
                   <td style={{ minWidth: 250 }}>
-                    {isMissing(p) ? <span className="muted">本机上已找不到该池</span> : <div className="row" style={{ gap: 8 }}>
+                    {isMissing(p) ? <span className="muted">{st("missingHere")}</span> : <div className="row" style={{ gap: 8 }}>
                       {/* 限制最大宽度：自动表格布局会把窄列让出的空间都给这一列，不限宽时条会拉到约 450px。 */}
                       <div className={`bar ${pct > 85 ? "rose" : pct > 70 ? "amber" : ""}`} style={{ flex: 1, minWidth: 60, maxWidth: 180 }}><span style={{ width: `${pct}%` }}/></div>
                       {/* 按内容定宽且不换行，条占剩余空间。可用量单独写出：ZFS 按它判定 `out of space`。 */}
-                      <span className="mono" style={{ fontSize: 12, whiteSpace: "nowrap", flexShrink: 0 }}>已用 {fmtCap(used)} · 可用 {fmtCap(cap - used)}</span>
+                      <span className="mono" style={{ fontSize: 12, whiteSpace: "nowrap", flexShrink: 0 }}>{st("usedFree", { used: fmtCap(used), free: fmtCap(cap - used) })}</span>
                     </div>}
                   </td>
                   <td className="mono">{isMissing(p) ? "—" : (p.Disks || []).length}</td>
@@ -399,56 +414,56 @@ function PageStorage() {
                   </td>
                   <td>
                     <span className={`chip ${hm.cls}`}>{hm.dot && <span className={`dot ${hm.dot}`}/>}{hm.text}</span>
-                    {p.Operation && <span className="mono meta" style={{ marginLeft: 6 }}>{OP_LABEL[p.Operation] || p.Operation} {p.Progress}</span>}
+                    {p.Operation && <span className="mono meta" style={{ marginLeft: 6 }}>{opLabel(p.Operation)} {p.Progress}</span>}
                   </td>
-                  <td className="t-actions"><div><button className="btn ghost icon" title="查看池详情" aria-label={`查看 ${p.Name} 详情`}><Icons.Chevron size={12}/></button></div></td>
+                  <td className="t-actions"><div><button className="btn ghost icon" title={st("viewDetail")} aria-label={st("viewNamed", { name: p.Name })}><Icons.Chevron size={12}/></button></div></td>
                 </tr>
               );
             })}
-            <TableState colSpan={8} loading={loading} error={error} empty={!filtered.length} hint={pools.length ? "没有匹配的存储池" : "暂无存储池 · 点右上角创建"}/>
+            <TableState colSpan={8} loading={loading} error={error} empty={!filtered.length} hint={pools.length ? st("noMatch") : st("noneYet")}/>
           </tbody>
         </table>
       </div>
 
       </>}
 
-      <Modal open={modal === "create"} onClose={() => !busy && setModal(null)} title="创建存储池" size="md"
-        footer={<><button className="btn" disabled={busy} onClick={() => setModal(null)}>取消</button>
-          <button className="btn primary" disabled={busy || !createRole || (form.disks.length > 0 && !plan.ok)} onClick={doCreate}>{busy ? "创建中…" : "创建"}</button></>}>
+      <Modal open={modal === "create"} onClose={() => !busy && setModal(null)} title={st("createPool")} size="md"
+        footer={<><button className="btn" disabled={busy} onClick={() => setModal(null)}>{t("common.cancel")}</button>
+          <button className="btn primary" disabled={busy || !createRole || (form.disks.length > 0 && !plan.ok)} onClick={doCreate}>{busy ? st("creating") : st("create")}</button></>}>
         {clustered && (
-          <Field label="建在哪台" required hint="池建在哪台服务器上，就用那台自己的盘；选错机器，选出来的盘不是你以为的那块">
-            <Select value={form.node || selfNodeID} aria-label="建在哪台"
+          <Field label={st("whereLabel")} required hint={st("whereHint")}>
+            <Select value={form.node || selfNodeID} aria-label={st("whereLabel")}
               onChange={v => setForm({ ...form, node: v, disks: [] })}
               options={nodes.map(n => ({
                 value: n.id,
-                label: `${n.ip}${n.ha_state === "active" ? "（主机）" : ""}${n.online ? "" : " · 离线"}`,
+                label: `${n.ip}${n.ha_state === "active" ? st("activeHost") : ""}${n.online ? "" : st("offlineNode")}`,
               }))} style={{ width: "100%" }}/>
           </Field>
         )}
-        <Field label="存储池类型" required hint={roleHint}>
-          <Select value={createRole} aria-label="存储池类型" disabled={!roleChoices.length}
+        <Field label={st("poolType")} required hint={roleHint}>
+          <Select value={createRole} aria-label={st("poolType")} disabled={!roleChoices.length}
             onChange={v => setForm({ ...form, role: v })}
-            options={!roleChoices.length ? [{ value: "", label: "不能再创建" }]
-              : roleChoices.length > 1 ? [{ value: "", label: "请选择" }, ...roleChoices] : roleChoices}/>
+            options={!roleChoices.length ? [{ value: "", label: st("cannotCreate") }]
+              : roleChoices.length > 1 ? [{ value: "", label: st("pleaseChoose") }, ...roleChoices] : roleChoices}/>
         </Field>
-        <Field label="池名称" required hint="ZFS 池名，字母/数字/下划线，不含空格">
+        <Field label={st("poolName")} required hint={st("poolNameHint")}>
           <input className="input mono" style={{ width: "100%" }} value={form.name} onChange={e => setForm({ ...form, name: e.target.value })} placeholder="tank2"/>
         </Field>
-        <Field label="布局" required hint={LAYOUTS[form.layout].desc}>
+        <Field label={st("colLayout")} required hint={layoutMeta(form.layout).desc}>
           <div className="row" style={{ gap: 10, flexWrap: "wrap" }}>
             <SegFilter value={form.layout} onChange={v => setForm({ ...form, layout: v })}
-              options={LAYOUT_ORDER.map(id => ({ id, label: LAYOUTS[id].label }))}/>
+              options={LAYOUT_ORDER.map(id => ({ id, label: layoutMeta(id).label }))}/>
             {form.layout === "mirror" && (
               <div className="row" style={{ gap: 6 }}>
-                <span className="lbl">每组</span>
+                <span className="lbl">{st("perGroup")}</span>
                 <Select value={String(form.group_width || 2)} onChange={v => setForm({ ...form, group_width: Number(v) })}
-                  options={[{ value: "2", label: "2 路" }, { value: "3", label: "3 路" }]} style={{ width: 80 }}/>
+                  options={[{ value: "2", label: st("ways2") }, { value: "3", label: st("ways3") }]} style={{ width: 80 }}/>
               </div>
             )}
           </div>
         </Field>
-        <Field label={`选择磁盘 · 已选 ${form.disks.length}`} required
-          hint={plan.message ? <span className={plan.ok ? "mono" : ""} style={{ color: plan.ok ? "var(--fg-mute)" : "var(--amber)" }}>{plan.message}</span> : "镜像按选择顺序两两成组；raidz 全部盘为一组"}>
+        <Field label={st("pickDisks", { n: form.disks.length })} required
+          hint={plan.message ? <span className={plan.ok ? "mono" : ""} style={{ color: plan.ok ? "var(--fg-mute)" : "var(--amber)" }}>{plan.message}</span> : st("diskOrderHint")}>
           <DiskPicker disks={createDisks} selected={form.disks} onToggle={(path, on) => {
             const set = new Set(form.disks);
             on ? set.add(path) : set.delete(path);
@@ -456,7 +471,7 @@ function PageStorage() {
           }}/>
         </Field>
         <div style={{ background: "var(--amber-soft)", border: "1px solid oklch(0.55 0.10 80 / 0.3)", borderRadius: 6, padding: "10px 12px", fontSize: 12, color: "var(--amber)", display: "flex", alignItems: "center", gap: 8 }}>
-          <Icons.Shield size={14} style={{ flexShrink: 0 }}/> 选中的磁盘将被 ZFS 接管并格式化，原有数据将丢失
+          <Icons.Shield size={14} style={{ flexShrink: 0 }}/> {st("formatWarn")}
         </div>
       </Modal>
       {conf.node}
@@ -466,8 +481,9 @@ function PageStorage() {
 
 // DiskPicker 列出物理磁盘，已占用的禁选。
 function DiskPicker({ disks, selected, onToggle }) {
+  useTranslation();
   if (!disks.length) {
-    return <div style={{ background: "var(--bg-0)", border: "1px solid var(--line)", borderRadius: 6, padding: 14, fontSize: 12, color: "var(--fg-faint)", textAlign: "center" }}>未探测到可用磁盘</div>;
+    return <div style={{ background: "var(--bg-0)", border: "1px solid var(--line)", borderRadius: 6, padding: 14, fontSize: 12, color: "var(--fg-faint)", textAlign: "center" }}>{st("noDisks")}</div>;
   }
   return (
     <div style={{ background: "var(--bg-0)", borderRadius: 6, border: "1px solid var(--line)", padding: 10, display: "flex", flexDirection: "column", gap: 6, maxHeight: 220, overflowY: "auto" }}>
@@ -481,7 +497,7 @@ function DiskPicker({ disks, selected, onToggle }) {
             {d.Type && <span className="chip">{d.Type}</span>}
             <span className="mono muted meta">{fmtCap(d.Size)}</span>
             {d.Model && <span className="muted meta ellip" style={{ maxWidth: 140 }}>{d.Model}</span>}
-            <span style={{ marginLeft: "auto", fontSize: 12, color: disabled ? "var(--amber)" : "var(--emerald)" }}>{disabled ? `占用${d.UsedBy ? " · " + d.UsedBy : ""}` : "可用"}</span>
+            <span style={{ marginLeft: "auto", fontSize: 12, color: disabled ? "var(--amber)" : "var(--emerald)" }}>{disabled ? st("inUse", { extra: d.UsedBy ? st("inUseBy", { by: d.UsedBy }) : "" }) : st("free")}</span>
           </label>
         );
       })}
@@ -492,13 +508,14 @@ function DiskPicker({ disks, selected, onToggle }) {
 // DiskPickModal 为加盘、加缓存挑空闲盘。validate(picked) 返回 { ok, message }，
 // 所选不符合池布局时（镜像须整组、raidz 须整组、镜像附加须恰好一块）禁用确认按钮。
 function DiskPickModal({ open, title, freeDisks, busy, onClose, onConfirm, validate, hint }) {
+  const { t } = useTranslation();
   const [picked, setPicked] = useState([]);
   useEffect(() => { if (open) setPicked([]); }, [open]);
   const check = picked.length && validate ? validate(picked) : { ok: picked.length > 0, message: "" };
   return (
     <Modal open={open} onClose={() => !busy && onClose()} title={title} size="md"
-      footer={<><button className="btn" disabled={busy} onClick={onClose}>取消</button>
-        <button className="btn primary" disabled={busy || !picked.length || !check.ok} onClick={() => onConfirm(picked)}>{busy ? "提交中…" : "确认"}</button></>}>
+      footer={<><button className="btn" disabled={busy} onClick={onClose}>{t("common.cancel")}</button>
+        <button className="btn primary" disabled={busy || !picked.length || !check.ok} onClick={() => onConfirm(picked)}>{busy ? st("submitting") : t("common.confirm")}</button></>}>
       {hint && <div className="hint" style={{ marginBottom: 8 }}>{hint}</div>}
       <DiskPicker disks={freeDisks} selected={picked} onToggle={(path, on) => {
         setPicked(prev => on ? [...new Set([...prev, path])] : prev.filter(p => p !== path));
@@ -510,6 +527,7 @@ function DiskPickModal({ open, title, freeDisks, busy, onClose, onConfirm, valid
 
 // 存储池详情的「磁盘与缓存」：成员磁盘、元数据盘、热备盘和读写缓存。
 function PoolDisks({ pool, freeDisks, onChanged, onDestroy, remoteNode = null }) {
+  const { t } = useTranslation();
   // 这一屏的写操作都发往池所在的节点。
   const api = poolWriter(remoteNode);
   const store = useStore();
@@ -537,42 +555,42 @@ function PoolDisks({ pool, freeDisks, onChanged, onDestroy, remoteNode = null })
   const validateExpand = (picked) => {
     const n = picked.length;
     if (layout === "mirror") {
-      if (n < width || n % width !== 0) return { ok: false, message: `镜像池按 ${width} 块一组加盘，请再选 ${width - (n % width)} 块（已选 ${n} 块）` };
-      return { ok: true, message: `将新增 ${n / width} 组镜像` };
+      if (n < width || n % width !== 0) return { ok: false, message: st("expandMirrorNeed", { width, more: width - (n % width), n }) };
+      return { ok: true, message: st("expandMirrorOk", { groups: n / width }) };
     }
     if (parity) {
-      if (n !== width) return { ok: false, message: n < width ? `${layout} 池按整组加盘，每组 ${width} 块，请再选 ${width - n} 块（已选 ${n} 块）` : `${layout} 池按整组加盘，每组 ${width} 块，请去掉 ${n - width} 块` };
-      return { ok: true, message: `将新增 1 组 ${layout}` };
+      if (n !== width) return { ok: false, message: n < width ? st("expandRaidzNeed", { layout, width, more: width - n, n }) : st("expandRaidzExtra", { layout, width, extra: n - width }) };
+      return { ok: true, message: st("expandRaidzOk", { layout }) };
     }
-    return { ok: true, message: `将新增 ${n} 块条带成员，无冗余` };
+    return { ok: true, message: st("expandStripe", { n }) };
   };
   const validateAttach = (picked) => picked.length === 1
-    ? { ok: true, message: `${picked[0]} 将与 ${picker?.attach} 组成 RAID1，后台复制已用块，池不停机` }
-    : { ok: false, message: "一次只能给一块盘加一块 RAID1 盘" };
+    ? { ok: true, message: st("attachOk", { disk: picked[0], target: picker?.attach }) }
+    : { ok: false, message: st("attachBad") };
   const validateReplace = (picked) => picked.length === 1
-    ? { ok: true, message: `${picked[0]} 将顶替 ${picker?.replace}，后台重建数据，池不停机` }
-    : { ok: false, message: "换盘一次只能选一块新盘" };
+    ? { ok: true, message: st("replaceOk", { disk: picked[0], target: picker?.replace }) }
+    : { ok: false, message: st("replaceBad") };
   const attaching = picker && typeof picker === "object" && picker.attach;
   const replacing = picker && typeof picker === "object" && picker.replace;
   const expanding = picker && typeof picker === "object" && picker.expand;
   const validateSpecial = (picked) => picked.length === 2 || picked.length === 3
-    ? { ok: true, message: `将新增一组 ${picked.length} 路镜像的元数据盘，元数据与小块随后迁移过去` }
-    : { ok: false, message: `元数据盘必须镜像，请选 2 或 3 块（已选 ${picked.length} 块）：它丢了整个池就丢` };
+    ? { ok: true, message: st("specialOk", { n: picked.length }) }
+    : { ok: false, message: st("specialBad", { n: picked.length }) };
   const validateRaidzExpand = (picked) => picked.length === 1
-    ? { ok: true, message: `${picked[0]} 将加入 ${picker?.expand}，全组数据重排，机械盘可能要数小时到数十小时，期间池可用` }
-    : { ok: false, message: "raidz 扩容一次只能加一块盘" };
+    ? { ok: true, message: st("raidzExpandOk", { disk: picked[0], target: picker?.expand }) }
+    : { ok: false, message: st("raidzExpandBad") };
 
   const addFor = async (paths) => {
     const kind = picker;
     setPicker(null);
-    if (attaching) await run(() => api.addPoolDisk(pool.ID, { disks: paths, mode: "attach", target: kind.attach }), `给 ${kind.attach} 加 RAID1 盘任务已提交`);
-    else if (expanding) await run(() => api.addPoolDisk(pool.ID, { disks: paths, mode: "attach", target: kind.expand }), `给 ${kind.expand} 扩容任务已提交`);
-    else if (replacing) await run(() => api.replacePoolDisk(pool.ID, { old_disk: kind.replace, new_disk: paths[0] }), `用 ${paths[0]} 换掉 ${kind.replace} 的任务已提交`);
-    else if (kind === "special") await run(() => api.addSpecial(pool.ID, { disks: paths }), "添加元数据盘任务已提交");
-    else if (kind === "spare") await run(() => api.addSpare(pool.ID, { disks: paths }), "添加热备盘任务已提交");
-    else if (kind === "data") await run(() => api.addPoolDisk(pool.ID, { disks: paths }), "添加存储盘任务已提交");
-    else if (kind === "read") await run(() => api.addReadCache(pool.ID, { disks: paths }), "添加读缓存任务已提交");
-    else if (kind === "write") await run(() => api.addWriteCache(pool.ID, { disks: paths }), "添加写缓存任务已提交");
+    if (attaching) await run(() => api.addPoolDisk(pool.ID, { disks: paths, mode: "attach", target: kind.attach }), st("taskAttach", { path: kind.attach }));
+    else if (expanding) await run(() => api.addPoolDisk(pool.ID, { disks: paths, mode: "attach", target: kind.expand }), st("taskExpand", { name: kind.expand }));
+    else if (replacing) await run(() => api.replacePoolDisk(pool.ID, { old_disk: kind.replace, new_disk: paths[0] }), st("taskReplace", { disk: paths[0], old: kind.replace }));
+    else if (kind === "special") await run(() => api.addSpecial(pool.ID, { disks: paths }), st("taskSpecial"));
+    else if (kind === "spare") await run(() => api.addSpare(pool.ID, { disks: paths }), st("taskSpare"));
+    else if (kind === "data") await run(() => api.addPoolDisk(pool.ID, { disks: paths }), st("taskData"));
+    else if (kind === "read") await run(() => api.addReadCache(pool.ID, { disks: paths }), st("taskRead"));
+    else if (kind === "write") await run(() => api.addWriteCache(pool.ID, { disks: paths }), st("taskWrite"));
   };
 
   // 移除方式取决于池的结构：镜像成员是 detach（组变窄，不复制数据）；
@@ -582,117 +600,115 @@ function PoolDisks({ pool, freeDisks, onChanged, onDestroy, remoteNode = null })
     if (group) {
       const left = (group.Disks || []).length - 1;
       const ok = await conf.ask({
-        title: "摘除 RAID1 盘",
-        message: `摘除 ${path}？${group.Name} 将只剩 ${left} 路${left === 1 ? "，暂无冗余" : ""}。摘除是即时的，不复制数据。`,
-        danger: true, confirmText: "摘除",
+        title: st("detachTitle"),
+        message: st("detachMessage", { path, group: group.Name, left, suffix: left === 1 ? st("noRedundancy") : "" }),
+        danger: true, confirmText: st("detach"),
       });
-      if (ok) await run(() => api.removePoolDisk(pool.ID, { disk: path }), "摘除 RAID1 盘任务已提交");
+      if (ok) await run(() => api.removePoolDisk(pool.ID, { disk: path }), st("detachSubmitted"));
       return;
     }
-    const ok = await conf.ask({ title: "移除磁盘", message: `从 ${pool.Name} 移除 ${path}？数据将重建到剩余磁盘。`, danger: true });
-    if (ok) await run(() => api.removePoolDisk(pool.ID, { disk: path }), "移除磁盘任务已提交");
+    const ok = await conf.ask({ title: st("removeDiskTitle"), message: st("removeDiskMessage", { pool: pool.Name, path }), danger: true });
+    if (ok) await run(() => api.removePoolDisk(pool.ID, { disk: path }), st("removeDiskSubmitted"));
   };
   // 每块数据盘都配好空闲盘才能开始：只镜像一半的池，风险上仍等同条带。
   const upgradePairs = dataDisks.map(d => ({ target: d.Path, disk: (upgrade || {})[d.Path] || "" }));
   const upgradePlan = (() => {
     if (!upgrade) return { ok: false, message: "" };
     const missing = upgradePairs.filter(p => !p.disk).length;
-    if (freeDisks.length < dataDisks.length) return { ok: false, message: `空闲盘不够：需要 ${dataDisks.length} 块，只有 ${freeDisks.length} 块` };
-    if (missing) return { ok: false, message: `还有 ${missing} 块存储盘没有选 RAID1 盘` };
-    return { ok: true, message: `将建 ${upgradePairs.length} 组 RAID1，完成后布局变为镜像（RAID1）` };
+    if (freeDisks.length < dataDisks.length) return { ok: false, message: st("upgradeShort", { need: dataDisks.length, have: freeDisks.length }) };
+    if (missing) return { ok: false, message: st("upgradeMissing", { n: missing }) };
+    return { ok: true, message: st("upgradeOk", { n: upgradePairs.length }) };
   })();
   const doUpgrade = async () => {
     if (!upgradePlan.ok) return;
-    const ok = await run(() => api.mirrorUpgradePool(pool.ID, { pairs: upgradePairs }), `升级为 RAID1 任务已提交（${upgradePairs.length} 对）`);
+    const ok = await run(() => api.mirrorUpgradePool(pool.ID, { pairs: upgradePairs }), st("upgradeSubmitted", { n: upgradePairs.length }));
     if (ok) setUpgrade(null);
   };
   const removeSpecialGroup = async (group) => {
     const ok = await conf.ask({
-      title: "移除元数据盘",
-      message: `移除元数据盘组 ${group.Name}（${(group.Disks || []).map(d => d.Path).join("、")}）？元数据将迁回存储盘，迁移期间池可用。`,
-      danger: true, confirmText: "移除",
+      title: st("removeSpecialTitle"),
+      message: st("removeSpecialMessage", { name: group.Name, disks: (group.Disks || []).map(d => d.Path).join("、") }),
+      danger: true, confirmText: st("remove"),
     });
-    if (ok) await run(() => api.removeSpecial(pool.ID, { disk: group.Name }), `移除 ${group.Name} 任务已提交`);
+    if (ok) await run(() => api.removeSpecial(pool.ID, { disk: group.Name }), st("removeSubmitted", { name: group.Name }));
   };
   const removeSpareDisk = async (path) => {
-    const ok = await conf.ask({ title: "移除热备盘", message: `把 ${path} 从 ${pool.Name} 的热备盘里移除？坏盘将不再自动顶替。`, danger: true, confirmText: "移除" });
-    if (ok) await run(() => api.removeSpare(pool.ID, { disk: path }), "移除热备盘任务已提交");
+    const ok = await conf.ask({ title: st("removeSpareTitle"), message: st("removeSpareMessage", { path, pool: pool.Name }), danger: true, confirmText: st("remove") });
+    if (ok) await run(() => api.removeSpare(pool.ID, { disk: path }), st("removeSpareSubmitted"));
   };
   const removeGroup = async (group) => {
     const ok = await conf.ask({
-      title: "移除整组",
-      message: `移除整组 ${group.Name}（${(group.Disks || []).map(d => d.Path).join("、")}）？其数据将迁移到其他组，迁移期间池可用。`,
-      danger: true, confirmText: "移除整组",
+      title: st("removeGroupTitle"),
+      message: st("removeGroupMessage", { name: group.Name, disks: (group.Disks || []).map(d => d.Path).join("、") }),
+      danger: true, confirmText: st("removeGroup"),
     });
-    if (ok) await run(() => api.removePoolDisk(pool.ID, { disk: group.Name }), `移除 ${group.Name} 任务已提交`);
+    if (ok) await run(() => api.removePoolDisk(pool.ID, { disk: group.Name }), st("removeSubmitted", { name: group.Name }));
   };
-  const removeReadCache = async (path) => run(() => api.removeReadCache(pool.ID, { disk: path }), "已移除读缓存");
-  const removeWriteCache = async (path) => run(() => api.removeWriteCache(pool.ID, { disk: path }), "已移除写缓存");
-  const flushWrite = async () => run(() => api.flushWriteCache(pool.ID), "写缓存刷新任务已提交");
+  const removeReadCache = async (path) => run(() => api.removeReadCache(pool.ID, { disk: path }), st("removedRead"));
+  const removeWriteCache = async (path) => run(() => api.removeWriteCache(pool.ID, { disk: path }), st("removedWrite"));
+  const flushWrite = async () => run(() => api.flushWriteCache(pool.ID), st("flushSubmitted"));
 
   return (
     <div className="card" style={{ padding: 18 }}>
         <div style={{ display: "flex", flexDirection: "column", gap: 16 }}>
           <KVGrid items={[
-            ["布局", layoutLabel(pool), false],
+            [st("colLayout"), layoutLabel(pool), false],
             // 正在进行的重建或迁移跟在状态后面显示；没有就不占一格。
-            ["状态", <span className="row" style={{ gap: 6 }}><span className={`chip ${hm.cls}`}>{hm.dot && <span className={`dot ${hm.dot}`}/>}{hm.text}</span>{pool.Operation && <span className="mono meta">{OP_LABEL[pool.Operation] || pool.Operation} {pool.Progress}</span>}</span>, false],
+            [st("status"), <span className="row" style={{ gap: 6 }}><span className={`chip ${hm.cls}`}>{hm.dot && <span className={`dot ${hm.dot}`}/>}{hm.text}</span>{pool.Operation && <span className="mono meta">{opLabel(pool.Operation)} {pool.Progress}</span>}</span>, false],
           ]}/>
 
           {missing ? <div className="hint">
-            本机上已找不到该池，这里只剩它的记录{(pool.Disks || []).length ? `（原成员 ${pool.Disks.join("、")}）` : ""}。删除这条记录不会改动任何磁盘，删除后可在该服务器上重新创建同名的池。
+            {st("missingRecord", { members: (pool.Disks || []).length ? st("formerMembers", { disks: pool.Disks.join("、") }) : "" })}
           </div> : <>
-          <DiskSection title="成员磁盘" disks={dataDisks} groups={dataGroups} busy={busy}
+          <DiskSection title={st("members")} disks={dataDisks} groups={dataGroups} busy={busy}
             onAdd={() => setPicker("data")} onRemove={removeDataDisk}
             removable={!parity && dataDisks.length > 1}
-            note={parity
-              ? "raidz 不能移盘（含 raidz 的池也不能做设备移除）；坏盘请用「换盘」" + (pool.RaidzExpandable ? "。本机支持 raidz 单盘扩容" : pool.RaidzExpandNote ? "。" + pool.RaidzExpandNote : "")
-              : null}
+            note={parity ? raidzLimitNote(pool) : null}
             extraAction={layout === "stripe" && dataDisks.length > 1 // 单盘时和这块盘的「加 RAID1 盘」是同一件事
-              ? <button className="btn" disabled={busy} style={{ padding: "3px 10px" }} onClick={() => setUpgrade({})}><Icons.Shield size={11}/> 升级为 RAID1</button>
+              ? <button className="btn" disabled={busy} style={{ padding: "3px 10px" }} onClick={() => setUpgrade({})}><Icons.Shield size={11}/> {st("upgradeRaid")}</button>
               : null}
             groupAction={parity
               ? (pool.RaidzExpandable ? (g) => (
-                <button className="btn ghost icon" disabled={busy} onClick={() => setPicker({ expand: g.Name })} title="扩一块盘" aria-label={`给 ${g.Name} 扩一块盘`}><Icons.Plus size={12}/></button>
+                <button className="btn ghost icon" disabled={busy} onClick={() => setPicker({ expand: g.Name })} title={st("expandOneTitle")} aria-label={st("expandOne", { name: g.Name })}><Icons.Plus size={12}/></button>
               ) : null)
               : dataGroups.filter(g => g.Kind === "mirror").length > 1 ? (g) => (
-                <button className="btn ghost icon danger" disabled={busy} onClick={() => removeGroup(g)} title="移除整组" aria-label={`移除整组 ${g.Name}`}><Icons.Trash size={12}/></button>
+                <button className="btn ghost icon danger" disabled={busy} onClick={() => removeGroup(g)} title={st("removeGroup")} aria-label={st("removeGroupNamed", { name: g.Name })}><Icons.Trash size={12}/></button>
               ) : null}
             rowAction={(d) => (<>
               {/* 条带成员可变镜像、镜像可加一路；raidz 没有可附加的对象。换盘适用于所有布局。
                   按钮带文字，只有图标时运维找不到「换盘」。 */}
-              {!parity && <button className="btn ghost" disabled={busy} style={{ padding: "3px 8px" }} onClick={() => setPicker({ attach: d.Path })} title="给这块盘配一块盘组成 RAID1" aria-label={`给 ${d.Path} 加 RAID1 盘`}><Icons.Plus size={11}/> 加 RAID1 盘</button>}
-              <button className="btn ghost" disabled={busy} style={{ padding: "3px 8px" }} onClick={() => setPicker({ replace: d.Path })} title="用一块空闲盘顶替这块盘" aria-label={`换掉 ${d.Path}`}><Icons.Refresh size={11}/> 换盘</button>
+              {!parity && <button className="btn ghost" disabled={busy} style={{ padding: "3px 8px" }} onClick={() => setPicker({ attach: d.Path })} title={st("addRaidTitle")} aria-label={st("addRaidNamed", { path: d.Path })}><Icons.Plus size={11}/> {st("addRaid")}</button>}
+              <button className="btn ghost" disabled={busy} style={{ padding: "3px 8px" }} onClick={() => setPicker({ replace: d.Path })} title={st("replaceTitle")} aria-label={st("replaceNamed", { path: d.Path })}><Icons.Refresh size={11}/> {st("replace")}</button>
             </>)}/>
 
-          <DiskSection title="元数据盘 special" groups={specialGroups} disks={[]} busy={busy}
+          <DiskSection title={st("specialTitle")} groups={specialGroups} disks={[]} busy={busy}
             onAdd={() => setPicker("special")}
-            groupAction={(g) => <button className="btn ghost icon danger" disabled={busy} onClick={() => removeSpecialGroup(g)} title="移除元数据盘组" aria-label={`移除元数据盘组 ${g.Name}`}><Icons.Trash size={12}/></button>}
-            note="把元数据和小块放到 SSD/NVMe 上，机械盘数据池受益最大；必须镜像，丢了整个池就丢"/>
-          <DiskSection title="热备盘" disks={spareDisks} busy={busy}
-            onAdd={() => setPicker("spare")} onRemove={removeSpareDisk} removable removeLabel="移除热备盘"
-            note="坏盘时自动顶替（autoreplace 已随添加开启）"/>
+            groupAction={(g) => <button className="btn ghost icon danger" disabled={busy} onClick={() => removeSpecialGroup(g)} title={st("removeSpecialGroupTitle")} aria-label={st("removeSpecialNamed", { name: g.Name })}><Icons.Trash size={12}/></button>}
+            note={st("specialNote")}/>
+          <DiskSection title={st("spareTitle")} disks={spareDisks} busy={busy}
+            onAdd={() => setPicker("spare")} onRemove={removeSpareDisk} removable removeLabel={st("removeSpareTitle")}
+            note={st("spareNote")}/>
 
-          <DiskSection title="读缓存 L2ARC" disks={readCache} busy={busy}
+          <DiskSection title={st("readTitle")} disks={readCache} busy={busy}
             onAdd={() => setPicker("read")} onRemove={removeReadCache} removable
-            note="内存装不下热点数据时再加（机械盘池 + 内存偏小的机器）；全 SSD 池不需要。坏了不影响数据"/>
+            note={st("readNote")}/>
 
-          <DiskSection title="写缓存 ZIL" disks={writeCache} busy={busy}
+          <DiskSection title={st("writeTitle")} disks={writeCache} busy={busy}
             onAdd={() => setPicker("write")} onRemove={removeWriteCache} removable
-            note="只加速同步写，无盘客户机的日常写入用不上，一般不需要；确需时用带断电保护的企业级 SSD 并镜像"
-            extraAction={writeCache.length ? <button className="btn" disabled={busy} style={{ padding: "3px 10px" }} onClick={flushWrite}><Icons.Refresh size={11}/> 刷新写缓存</button> : null}/>
+            note={st("writeNote")}
+            extraAction={writeCache.length ? <button className="btn" disabled={busy} style={{ padding: "3px 10px" }} onClick={flushWrite}><Icons.Refresh size={11}/> {st("flush")}</button> : null}/>
           </>}
-          <div><button className="btn danger" disabled={busy} onClick={onDestroy}><Icons.Trash size={12}/> {missing ? "删除记录" : "销毁存储池"}</button></div>
+          <div><button className="btn danger" disabled={busy} onClick={onDestroy}><Icons.Trash size={12}/> {missing ? st("deleteRecord") : st("destroyTitle")}</button></div>
         </div>
 
         {/* 条带升级为 RAID1：每块数据盘配一块空闲盘，一个任务完成。在线进行，ZFS 只在后台复制已用块。 */}
-        <Modal open={!!upgrade} onClose={() => !busy && setUpgrade(null)} title={`升级为 RAID1 · ${pool.Name}`} size="md"
-          footer={<><button className="btn" disabled={busy} onClick={() => setUpgrade(null)}>取消</button>
-            <button className="btn primary" disabled={busy || !upgradePlan.ok} onClick={doUpgrade}>{busy ? "提交中…" : "开始升级"}</button></>}>
-          <div className="hint" style={{ marginBottom: 10 }}>为每块存储盘选一块不小于它的空闲盘，两两组成 RAID1。升级在线进行，池不停机；每对完成后该盘即有冗余。</div>
+        <Modal open={!!upgrade} onClose={() => !busy && setUpgrade(null)} title={st("upgradeTitle", { name: pool.Name })} size="md"
+          footer={<><button className="btn" disabled={busy} onClick={() => setUpgrade(null)}>{t("common.cancel")}</button>
+            <button className="btn primary" disabled={busy || !upgradePlan.ok} onClick={doUpgrade}>{busy ? st("submitting") : st("startUpgrade")}</button></>}>
+          <div className="hint" style={{ marginBottom: 10 }}>{st("upgradeHint")}</div>
           <div style={{ background: "var(--bg-0)", border: "1px solid var(--line-soft)", borderRadius: 6, overflow: "hidden" }}>
             <table className="t" style={{ margin: 0 }}>
-              <thead><tr><th>存储盘</th><th>RAID1 盘</th></tr></thead>
+              <thead><tr><th>{st("colData")}</th><th>{st("raidDisk")}</th></tr></thead>
               <tbody>
                 {dataDisks.map(d => {
                   const takenElsewhere = Object.entries(upgrade || {}).filter(([k]) => k !== d.Path).map(([, v]) => v);
@@ -702,8 +718,8 @@ function PoolDisks({ pool, freeDisks, onChanged, onDestroy, remoteNode = null })
                       <td className="mono" style={{ fontWeight: 600 }}>{d.Path}</td>
                       <td>
                         <Select value={(upgrade || {})[d.Path] || ""} onChange={v => setUpgrade(prev => ({ ...(prev || {}), [d.Path]: v }))}
-                          aria-label={`${d.Path} 的 RAID1 盘`}
-                          options={[{ value: "", label: "选择空闲盘…" }, ...options]}/>
+                          aria-label={st("raidFor", { path: d.Path })}
+                          options={[{ value: "", label: st("chooseFree") }, ...options]}/>
                       </td>
                     </tr>
                   );
@@ -715,8 +731,8 @@ function PoolDisks({ pool, freeDisks, onChanged, onDestroy, remoteNode = null })
         </Modal>
 
         <DiskPickModal open={!!picker} busy={busy} freeDisks={freeDisks}
-          title={attaching ? `给 ${picker.attach} 加 RAID1 盘` : expanding ? `给 ${picker.expand} 扩一块盘` : replacing ? `换掉 ${picker.replace}` : picker === "data" ? "添加存储盘" : picker === "special" ? "添加元数据盘" : picker === "spare" ? "添加热备盘" : picker === "read" ? "添加读缓存盘" : "添加写缓存盘"}
-          hint={picker === "data" ? (layout === "mirror" ? `镜像池按 ${width} 块一组加盘` : parity ? `${layout} 池按整组加盘，每组 ${width} 块` : null) : replacing ? "选一块不小于原盘的空闲盘顶替它" : picker === "special" ? "选 2 或 3 块 SSD/NVMe，将组成一组镜像" : null}
+          title={attaching ? st("addRaidNamed", { path: picker.attach }) : expanding ? st("expandOne", { name: picker.expand }) : replacing ? st("replaceNamed", { path: picker.replace }) : picker === "data" ? st("addData") : picker === "special" ? st("addSpecial") : picker === "spare" ? st("addSpare") : picker === "read" ? st("addRead") : st("addWrite")}
+          hint={picker === "data" ? (layout === "mirror" ? st("hintMirrorAdd", { width }) : parity ? st("hintRaidzAdd", { layout, width }) : null) : replacing ? st("hintReplace") : picker === "special" ? st("hintSpecial") : null}
           validate={attaching ? validateAttach : expanding ? validateRaidzExpand : replacing ? validateReplace : picker === "data" ? validateExpand : picker === "special" ? validateSpecial : null}
           onClose={() => setPicker(null)} onConfirm={addFor}/>
         {conf.node}
@@ -727,7 +743,9 @@ function PoolDisks({ pool, freeDisks, onChanged, onDestroy, remoteNode = null })
 // DiskSection 是池成员的一个分区。传入 groups（该角色的 vdev 树）时，镜像或 raidz 组
 // 有一行组标题，降级的组和掉线的成员放在一起看；单盘组（条带）保持扁平。
 // readOnly 分区没有加减操作。
-function DiskSection({ title, disks, groups, onAdd, onRemove, removable, busy, extraAction, readOnly, rowAction, groupAction, note, removeLabel = "移除" }) {
+function DiskSection({ title, disks, groups, onAdd, onRemove, removable, busy, extraAction, readOnly, rowAction, groupAction, note, removeLabel }) {
+  useTranslation();
+  const removeText = removeLabel || st("remove");
   const grouped = (groups || []).some(g => g.Kind !== "disk");
   const rows = grouped
     ? groups.flatMap(g => g.Kind === "disk"
@@ -739,11 +757,11 @@ function DiskSection({ title, disks, groups, onAdd, onRemove, removable, busy, e
     return (
       <tr key={d.Path}>
         <td className="mono" style={{ fontWeight: 600, paddingLeft: inGroup ? 28 : undefined }}>{d.Path}</td>
-        <td className="muted meta">{ROLE_LABEL[d.Role] || d.Role}</td>
+        <td className="muted meta">{roleLabel(d.Role)}</td>
         <td>{d.Status ? <span className={`chip ${sm.cls}`}>{sm.text}</span> : <span className="muted meta">—</span>}</td>
         <td className="t-actions"><div>
           {rowAction && !readOnly && rowAction(d)}
-          {removable && !readOnly && <button className="btn ghost icon danger" disabled={busy} onClick={() => onRemove(d.Path)} title={removeLabel} aria-label={`${removeLabel} ${d.Path}`}><Icons.Trash size={12}/></button>}
+          {removable && !readOnly && <button className="btn ghost icon danger" disabled={busy} onClick={() => onRemove(d.Path)} title={removeText} aria-label={`${removeText} ${d.Path}`}><Icons.Trash size={12}/></button>}
         </div></td>
       </tr>
     );
@@ -751,20 +769,20 @@ function DiskSection({ title, disks, groups, onAdd, onRemove, removable, busy, e
   return (
     <Section title={title} actions={readOnly ? null : <div className="row" style={{ gap: 6 }}>
       {extraAction}
-      <button className="btn" disabled={busy} style={{ padding: "3px 10px" }} onClick={onAdd}><Icons.Plus size={11}/> 添加</button>
+      <button className="btn" disabled={busy} style={{ padding: "3px 10px" }} onClick={onAdd}><Icons.Plus size={11}/> {st("add")}</button>
     </div>}>
       <div style={{ background: "var(--bg-0)", border: "1px solid var(--line-soft)", borderRadius: 6, overflow: "hidden" }}>
         {rows.length ? (
           <table className="t" style={{ margin: 0 }}>
-            <thead><tr><th>设备</th><th>角色</th><th>状态</th><th className="t-actions"></th></tr></thead>
+            <thead><tr><th>{st("device")}</th><th>{st("diskRole")}</th><th>{st("status")}</th><th className="t-actions"></th></tr></thead>
             <tbody>
               {rows.map(r => {
                 if (r.type === "disk") return memberRow(r.d, r.inGroup);
                 const gm = healthMeta(r.g.Status);
                 return (
                   <tr key={r.g.Name} style={{ background: "var(--bg-1)" }}>
-                    <td className="mono" style={{ fontWeight: 600 }}><span>{r.g.Name}</span> <span className="muted meta">· {LAYOUTS[r.g.Kind]?.label || r.g.Kind} · {(r.g.Disks || []).length} 块</span></td>
-                    <td className="muted meta">{ROLE_LABEL[r.g.Role] || r.g.Role}</td>
+                    <td className="mono" style={{ fontWeight: 600 }}><span>{r.g.Name}</span> <span className="muted meta">{st("groupBits", { label: layoutMeta(r.g.Kind)?.label || r.g.Kind, n: (r.g.Disks || []).length })}</span></td>
+                    <td className="muted meta">{roleLabel(r.g.Role)}</td>
                     <td>{r.g.Status ? <span className={`chip ${gm.cls}`}>{gm.text}</span> : <span className="muted meta">—</span>}</td>
                     <td className="t-actions"><div>{groupAction && !readOnly && groupAction(r.g)}</div></td>
                   </tr>
@@ -773,7 +791,7 @@ function DiskSection({ title, disks, groups, onAdd, onRemove, removable, busy, e
             </tbody>
           </table>
         ) : (
-          <div className="hint" style={{ padding: 12, textAlign: "center" }}>无</div>
+          <div className="hint" style={{ padding: 12, textAlign: "center" }}>{st("none")}</div>
         )}
       </div>
       {note && <div className="hint" style={{ marginTop: 6 }}>{note}</div>}

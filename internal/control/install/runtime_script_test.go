@@ -52,8 +52,8 @@ func runInstallScript(t *testing.T, fixtures map[string]any) (string, int) {
 	return screen, quit
 }
 
-// runInstallScriptLog 另外返回安装日志 nd-install.log 的内容。
-func runInstallScriptLog(t *testing.T, fixtures map[string]any) (string, int, string) {
+// runInstallScriptReports 除了 stdout、退出码和日志，还返回脚本向服务端 POST 的 JSON 进度报告。
+func runInstallScriptReports(t *testing.T, fixtures map[string]any) (string, int, string, []string) {
 	t.Helper()
 	node, err := exec.LookPath("node")
 	if err != nil {
@@ -67,14 +67,21 @@ func runInstallScriptLog(t *testing.T, fixtures map[string]any) (string, int, st
 		t.Fatalf("harness: %v %s", err, out)
 	}
 	var res struct {
-		Screen string `json:"screen"`
-		Quit   int    `json:"quit"`
-		Log    string `json:"log"`
+		Screen  string   `json:"screen"`
+		Quit    int      `json:"quit"`
+		Log     string   `json:"log"`
+		Reports []string `json:"reports"`
 	}
 	if err := json.Unmarshal(out, &res); err != nil {
 		t.Fatalf("harness output %s: %v", out, err)
 	}
-	return res.Screen, res.Quit, res.Log
+	return res.Screen, res.Quit, res.Log, res.Reports
+}
+
+// runInstallScriptLog 另外返回安装日志 nd-install.log 的内容。
+func runInstallScriptLog(t *testing.T, fixtures map[string]any) (string, int, string) {
+	screen, quit, log, _ := runInstallScriptReports(t, fixtures)
+	return screen, quit, log
 }
 
 func TestInstallScriptExplainsMissingNetworkBeforeTouchingDisks(t *testing.T) {
@@ -244,5 +251,33 @@ func TestInstallLogKeepsDrvloadOutput(t *testing.T) {
 	_, _, log := runInstallScriptLog(t, map[string]any{"pnp": []map[string]any{{"DeviceID": `PCI\VEN_15AD&DEV_07B0\FF`, "ConfigManagerErrorCode": 28}}, "drvload": out})
 	if !strings.Contains(log, "Error 0x800F0242") {
 		t.Fatalf("install log lacks drvload output:\n%s", log)
+	}
+}
+
+func TestInstallScriptReportsProgressWithMessageCodes(t *testing.T) {
+	screen, quit, _, rawReports := runInstallScriptReports(t, healthyInstall())
+	if quit != 0 {
+		t.Fatalf("quit = %d, screen:\n%s", quit, screen)
+	}
+	want := []struct {
+		phase    string
+		progress int
+		code     string
+	}{
+		{"installing", 10, "install.report.windowsInstalling"},
+		{"installing", 65, "install.report.windowsAdapting"},
+		{"initializing", 90, "install.report.windowsReady"},
+	}
+	if len(rawReports) != len(want) {
+		t.Fatalf("got %d reports (%v), want %d", len(rawReports), rawReports, len(want))
+	}
+	for i, w := range want {
+		var r Report
+		if err := json.Unmarshal([]byte(rawReports[i]), &r); err != nil {
+			t.Fatalf("report[%d] invalid json %q: %v", i, rawReports[i], err)
+		}
+		if r.Phase != w.phase || r.Progress != w.progress || r.MessageCode != w.code || reportCode(r.MessageCode) != w.code {
+			t.Fatalf("report[%d] = %+v, want phase=%s progress=%d code=%s (registered)", i, r, w.phase, w.progress, w.code)
+		}
 	}
 }

@@ -11,6 +11,7 @@ import (
 
 	"github.com/go-chi/chi/v5"
 
+	"github.com/tianwei/diskless/internal/control/errs"
 	"github.com/tianwei/diskless/internal/control/pe"
 )
 
@@ -41,18 +42,18 @@ func uploadBCDHandler(service WinPEService) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		r.Body = http.MaxBytesReader(w, r.Body, maxBCDUploadBytes)
 		if err := r.ParseMultipartForm(1 << 20); err != nil {
-			http.Error(w, "上传表单无效", http.StatusBadRequest)
+			writeError(w, errs.Tag(errs.Invalid("上传表单无效"), "apiErr.bddd117599", nil))
 			return
 		}
 		file, _, err := r.FormFile("file")
 		if err != nil {
-			http.Error(w, "缺少文件字段 file", http.StatusBadRequest)
+			writeError(w, errs.Tag(errs.Invalid("缺少文件字段 file"), "apiErr.7712a060b7", nil))
 			return
 		}
 		defer file.Close()
 		data, err := io.ReadAll(file)
 		if err != nil {
-			http.Error(w, "读取上传内容失败", http.StatusBadRequest)
+			writeError(w, errs.Tag(errs.Invalid("读取上传内容失败"), "apiErr.2dc067d8a6", nil))
 			return
 		}
 		env, err := service.UploadBCD(r.Context(), data)
@@ -69,7 +70,7 @@ func uploadADKHandler(service WinPEService) http.HandlerFunc {
 		r.Body = http.MaxBytesReader(w, r.Body, maxADKUploadBytes)
 		mr, err := r.MultipartReader()
 		if err != nil {
-			http.Error(w, "上传表单无效", http.StatusBadRequest)
+			writeError(w, errs.Tag(errs.Invalid("上传表单无效"), "apiErr.bddd117599", nil))
 			return
 		}
 		for {
@@ -78,7 +79,7 @@ func uploadADKHandler(service WinPEService) http.HandlerFunc {
 				break
 			}
 			if err != nil {
-				http.Error(w, "上传表单无效", http.StatusBadRequest)
+				writeError(w, errs.Tag(errs.Invalid("上传表单无效"), "apiErr.bddd117599", nil))
 				return
 			}
 			if part.FormName() != "file" {
@@ -93,7 +94,7 @@ func uploadADKHandler(service WinPEService) http.HandlerFunc {
 			writeJSON(w, http.StatusCreated, env)
 			return
 		}
-		http.Error(w, "缺少文件字段 file", http.StatusBadRequest)
+		writeError(w, errs.Tag(errs.Invalid("缺少文件字段 file"), "apiErr.7712a060b7", nil))
 	}
 }
 
@@ -131,7 +132,7 @@ func peFileHandler(service PESessionService, peerCheckOff bool, logger *slog.Log
 			return
 		}
 		f, err := service.File(r.Context(), token, chi.URLParam(r, "*"), r.URL.Query().Get("platform"))
-		if writeError(w, err) {
+		if writeClientError(w, err) {
 			return
 		}
 		w.Header().Set("Content-Type", "application/octet-stream")
@@ -151,7 +152,7 @@ func peBootedHandler(service PESessionService, peerCheckOff bool, logger *slog.L
 		if !ok {
 			return
 		}
-		if writeError(w, service.MarkBooted(r.Context(), token)) {
+		if writeClientError(w, service.MarkBooted(r.Context(), token)) {
 			return
 		}
 		w.WriteHeader(http.StatusNoContent)
@@ -165,7 +166,7 @@ func peFailedHandler(service PESessionService, peerCheckOff bool, logger *slog.L
 			return
 		}
 		result := pe.PEResult{Stage: "boot", Message: "WinPE引导失败，iPXE错误码 " + r.URL.Query().Get("err")}
-		if writeError(w, service.Complete(r.Context(), token, result)) {
+		if writeClientError(w, service.Complete(r.Context(), token, result)) {
 			return
 		}
 		w.Header().Set("Content-Type", "text/plain; charset=utf-8")
@@ -181,10 +182,10 @@ func peResultHandler(service PESessionService, peerCheckOff bool, logger *slog.L
 		}
 		var result pe.PEResult
 		if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, maxPEResultBytes)).Decode(&result); err != nil {
-			http.Error(w, "结果不是合法 JSON", http.StatusBadRequest)
+			writeClientError(w, errs.Tag(errs.Invalid("结果不是合法 JSON"), "apiErr.0f35399b22", nil))
 			return
 		}
-		if writeError(w, service.Complete(r.Context(), token, result)) {
+		if writeClientError(w, service.Complete(r.Context(), token, result)) {
 			return
 		}
 		w.WriteHeader(http.StatusNoContent)
@@ -198,7 +199,7 @@ func peLogHandler(service PESessionService, peerCheckOff bool, logger *slog.Logg
 			return
 		}
 		body := http.MaxBytesReader(w, r.Body, maxPELogBytes)
-		if writeError(w, service.SaveLog(r.Context(), token, chi.URLParam(r, "name"), body)) {
+		if writeClientError(w, service.SaveLog(r.Context(), token, chi.URLParam(r, "name"), body)) {
 			return
 		}
 		w.WriteHeader(http.StatusNoContent)

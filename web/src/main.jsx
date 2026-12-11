@@ -1,6 +1,8 @@
 // 应用外壳：侧栏导航、顶栏、页面路由，接真实后端会话与认证。
 import React from 'react';
 import { createRoot } from 'react-dom/client';
+import { useTranslation } from 'react-i18next';
+import './i18n.js';
 import './styles.css';
 
 import { Icons } from './design/icons.jsx';
@@ -25,53 +27,55 @@ import { PageModels } from './design/pages/models.jsx';
 import { PageLogs } from './design/pages/logs.jsx';
 import { PageSettings, PageSystemParams } from './design/pages/settings.jsx';
 import { clearSession, getStoredUser, getToken, onUnauthorized } from './lib/api.js';
+import { LanguageChoices } from './design/language.jsx';
 
 const { useState: useS, useEffect: useE } = React;
 
 // PAGES 是唯一的页面注册表：侧栏导航（顺序与分区）、路由、面包屑、页头、侧栏徽标和
 // Alt-N 快捷键都由它派生，新增页面只需加一项。依赖实时数据的 `count`/`header` 可以是 store 的函数。
 const PAGES = [
-  { section: "运维监控" },
-  { id: "overview",  label: "总览",         icon: Icons.Dashboard, component: PageOverview,
-    header: { h: "总览", s: "无盘系统实时概览 · 终端、分组、存储与镜像" } },
-  { id: "alarms",    label: "告警中心",     icon: Icons.Bell, accent: "amber", component: PageAlarms,
+  { sectionKey: "nav.sectionOps" },
+  { id: "overview",  labelKey: "nav.overview", icon: Icons.Dashboard, component: PageOverview,
+    header: { hKey: "nav.overview", sKey: "nav.overviewSub" } },
+  { id: "alarms",    labelKey: "nav.alarms", icon: Icons.Bell, accent: "amber", component: PageAlarms,
     count: (store) => store.alarms.filter(a => a.status === "active").length,
-    header: { h: "告警中心", s: "服务器、存储、心跳与服务异常告警 · 处理与归档" } },
-  { id: "tasks",     label: "任务中心",     icon: Icons.Tasks, component: PageTasks,
+    header: { hKey: "nav.alarms", sKey: "nav.alarmsSub" } },
+  { id: "tasks",     labelKey: "nav.tasks", icon: Icons.Tasks, component: PageTasks,
     count: (store) => store.tasks.filter(t => t.status === "running" || t.status === "waiting").length,
-    header: { h: "任务中心", s: "镜像分发、快照、备份等后台异步任务执行情况" } },
+    header: { hKey: "nav.tasks", sKey: "nav.tasksSub" } },
 
-  { section: "资源管理" },
-  { id: "servers",   label: "服务器管理",   icon: Icons.Server, component: PageServers, shortcut: "1",
-    header: { h: "服务器管理", s: "节点状态 · 无盘服务(dnsmasq / iSCSI / ZFS)管理与数据备份" } },
-  { id: "storage",   label: "存储池管理",   icon: Icons.Database, component: PageStorage, shortcut: "4",
+  { sectionKey: "nav.sectionResources" },
+  { id: "servers",   labelKey: "nav.servers", icon: Icons.Server, component: PageServers, shortcut: "1",
+    header: { hKey: "nav.servers", sKey: "nav.serversSub" } },
+  { id: "storage",   labelKey: "nav.storage", icon: Icons.Database, component: PageStorage, shortcut: "4",
     count: (store) => store.pools.length,
-    header: { h: "存储池管理", s: "ZFS 存储池容量、卷、读写缓存与磁盘成员管理" } },
+    header: { hKey: "nav.storage", sKey: "nav.storageSub" } },
 
-  { id: "images",    label: "镜像管理",     icon: Icons.Layers, component: PageImages, shortcut: "3",
+  { id: "images",    labelKey: "nav.images", icon: Icons.Layers, component: PageImages, shortcut: "3",
     count: (store) => store.images.length,
-    header: { h: "镜像管理", s: "镜像导入 · 每个镜像下的配置版本与还原点" } },
-  { id: "groups",    label: "分组管理",     icon: Icons.Group, component: PageGroups,
+    header: { hKey: "nav.images", sKey: "nav.imagesSub" } },
+  { id: "groups",    labelKey: "nav.groups", icon: Icons.Group, component: PageGroups,
     count: (store) => store.groups.length,
-    header: { h: "分组管理", s: "按区域/配置组织客户机 · 网络配置与镜像分配" } },
-  { id: "terminals", label: "客户机管理",   icon: Icons.Monitor, component: PageTerminals, shortcut: "2",
+    header: { hKey: "nav.groups", sKey: "nav.groupsSub" } },
+  { id: "terminals", labelKey: "nav.terminals", icon: Icons.Monitor, component: PageTerminals, shortcut: "2",
     count: (store) => store.terminals.length,
     // 数量已在侧栏徽标和页面筛选里，副标题不再重复。
-    header: { h: "客户机管理", s: "在线状态、分组与系统镜像" } },
-  { id: "models",   label: "机型",     icon: Icons.Cpu, component: PageModels,
-    header: { h: "机型" } },
+    header: { hKey: "nav.terminals", sKey: "nav.terminalsSub" } },
+  { id: "models",   labelKey: "nav.models", icon: Icons.Cpu, component: PageModels,
+    header: { hKey: "nav.models" } },
 
-  { section: "系统管理" },
-  { id: "logs",      label: "操作日志",     icon: Icons.Log, component: PageLogs,
-    header: { h: "日志审计", s: "按用户、时间、模块查询操作日志与登录日志" } },
-  { id: "settings",  label: "用户管理",     icon: Icons.User, component: PageSettings,
-    header: { h: "用户管理", s: "账号、密码与管理员用户维护" } },
-  { id: "system-params", label: "系统参数", icon: Icons.Cog, component: PageSystemParams,
-    header: { h: "系统参数", s: "全局运行参数与服务目录配置" } },
+  { sectionKey: "nav.sectionSystem" },
+  { id: "logs",      labelKey: "nav.logs", icon: Icons.Log, component: PageLogs,
+    header: { hKey: "nav.logsTitle", sKey: "nav.logsSub" } },
+  { id: "settings",  labelKey: "nav.users", icon: Icons.User, component: PageSettings,
+    header: { hKey: "nav.users", sKey: "nav.usersSub" } },
+  { id: "system-params", labelKey: "nav.system", icon: Icons.Cog, component: PageSystemParams,
+    header: { hKey: "nav.system", sKey: "nav.systemSub" } },
 ];
 const PAGE_BY_ID = Object.fromEntries(PAGES.filter(p => p.id).map(p => [p.id, p]));
 
-function Sidebar({ onLogout, account }) {
+export function Sidebar({ onLogout, account }) {
+  const { t } = useTranslation();
   const store = useStore();
   const [userMenuOpen, setUserMenuOpen] = useS(false);
   const [pwOpen, setPwOpen] = useS(false);
@@ -104,12 +108,12 @@ function Sidebar({ onLogout, account }) {
 
       <div className="nav">
         {PAGES.map((it, i) => {
-          if (it.section) return <div key={i} className="nav-section">{it.section}</div>;
+          if (it.sectionKey) return <div key={i} className="nav-section">{t(it.sectionKey)}</div>;
           const count = it.count ? it.count(store) : null;
           return (
             <div key={it.id} className={`nav-item ${store.route.page === it.id ? "active" : ""}`} onClick={() => store.goto(it.id)}>
               <it.icon size={16}/>
-              <span>{it.label}</span>
+              <span>{t(it.labelKey)}</span>
               {count != null && <span className="count" style={it.accent && count > 0 ? { color: `var(--${it.accent})` } : null}>{count}</span>}
             </div>
           );
@@ -126,7 +130,7 @@ function Sidebar({ onLogout, account }) {
           <div className="avatar">{avatar}</div>
           <div style={{ flex: 1, minWidth: 0 }}>
             <div style={{ fontSize: 13, fontWeight: 500 }}>{name}</div>
-            <div className="meta">管理员</div>
+            <div className="meta">{t("shell.admin")}</div>
           </div>
           <Icons.Chevron size={12} className={`user-trigger-chev ${userMenuOpen ? "rot" : ""}`}/>
         </div>
@@ -136,23 +140,23 @@ function Sidebar({ onLogout, account }) {
               <div className="avatar" style={{ width: 36, height: 36, fontSize: 14 }}>{avatar}</div>
               <div style={{ flex: 1, minWidth: 0 }}>
                 <div style={{ fontSize: 14, fontWeight: 600 }}>{name}</div>
-                <div className="meta" style={{ marginTop: 2 }}>管理员</div>
+                <div className="meta" style={{ marginTop: 2 }}>{t("shell.admin")}</div>
               </div>
-              <span className="chip emerald"><span className="dot live"/> 在线</span>
+              <span className="chip emerald"><span className="dot live"/> {t("shell.online")}</span>
             </div>
             <div className="user-menu-body">
               <button className="user-mi" onClick={() => { setUserMenuOpen(false); store.goto("settings"); }}>
-                <Icons.User size={14}/><span>用户管理</span>
+                <Icons.User size={14}/><span>{t("nav.users")}</span>
               </button>
               <button className="user-mi" onClick={() => { setUserMenuOpen(false); setPwOpen(true); }}>
-                <Icons.Lock size={14}/><span>修改密码</span>
+                <Icons.Lock size={14}/><span>{t("shell.changePassword")}</span>
               </button>
               <button className="user-mi" onClick={() => { setUserMenuOpen(false); store.goto("logs"); }}>
-                <Icons.Log size={14}/><span>登录日志</span>
+                <Icons.Log size={14}/><span>{t("shell.signInLog")}</span>
               </button>
               <div className="user-menu-sep"/>
               <button className="user-mi danger" onClick={() => { setUserMenuOpen(false); onLogout && onLogout(); }}>
-                <Icons.Power size={14}/><span>退出登录</span>
+                <Icons.Power size={14}/><span>{t("shell.signOut")}</span>
                 <span style={{ flex: 1 }}/>
                 <Icons.Chevron size={11}/>
               </button>
@@ -170,37 +174,39 @@ function Sidebar({ onLogout, account }) {
 
 // 修改当前用户自己的密码；成功后退出登录，立即用新密码登录。
 function ChangePasswordModal({ open, account, onClose, onChanged }) {
+  const { t } = useTranslation();
   const store = useStore();
   const [form, setForm] = useS({ old_password: "", new_password: "" });
   const [busy, setBusy] = useS(false);
   useE(() => { if (open) setForm({ old_password: "", new_password: "" }); }, [open]);
 
   const submit = async () => {
-    if (!form.old_password || !form.new_password) { store.toast("请填写原密码与新密码", "err"); return; }
-    if (form.new_password.length < 6) { store.toast("新密码至少 6 位", "err"); return; }
+    if (!form.old_password || !form.new_password) { store.toast(t("shell.fillPasswords"), "err"); return; }
+    if (form.new_password.length < 6) { store.toast(t("shell.passwordTooShort"), "err"); return; }
     const id = account?.id || account?.ID;
-    if (!id) { store.toast("未识别当前用户，请在「用户管理」中修改", "err"); return; }
+    if (!id) { store.toast(t("shell.unknownUser"), "err"); return; }
     setBusy(true);
     try {
       await api.changeUserPassword(id, { old_password: form.old_password, new_password: form.new_password });
-      store.toast("密码已修改，请用新密码重新登录", "ok");
+      store.toast(t("shell.passwordChanged"), "ok");
       onClose();
       onChanged && onChanged();
     } catch (e) {
-      store.toast(e.message || "修改失败", "err");
+      store.toast(e.message || t("shell.changeFailed"), "err");
     } finally { setBusy(false); }
   };
 
   return (
-    <Modal open={open} onClose={() => !busy && onClose()} title="修改密码" size="sm"
-      footer={<><button className="btn" disabled={busy} onClick={onClose}>取消</button><button className="btn primary" disabled={busy} onClick={submit}>{busy ? "提交中…" : "确认"}</button></>}>
-      <Field label="原密码" required><input className="input mono" type="password" style={{ width: "100%" }} value={form.old_password} onChange={e => setForm({ ...form, old_password: e.target.value })}/></Field>
-      <Field label="新密码" required hint="至少 6 位，改完需重新登录"><input className="input mono" type="password" style={{ width: "100%" }} value={form.new_password} onChange={e => setForm({ ...form, new_password: e.target.value })}/></Field>
+    <Modal open={open} onClose={() => !busy && onClose()} title={t("shell.changePassword")} size="sm"
+      footer={<><button className="btn" disabled={busy} onClick={onClose}>{t("common.cancel")}</button><button className="btn primary" disabled={busy} onClick={submit}>{busy ? t("shell.submitting") : t("common.confirm")}</button></>}>
+      <Field label={t("shell.oldPassword")} required><input className="input mono" type="password" style={{ width: "100%" }} value={form.old_password} onChange={e => setForm({ ...form, old_password: e.target.value })}/></Field>
+      <Field label={t("shell.newPassword")} required hint={t("shell.passwordHint")}><input className="input mono" type="password" style={{ width: "100%" }} value={form.new_password} onChange={e => setForm({ ...form, new_password: e.target.value })}/></Field>
     </Modal>
   );
 }
 
-function Topbar({ onSearch, onNotif, notifBtnRef }) {
+export function Topbar({ onSearch, onNotif, notifBtnRef }) {
+  const { t } = useTranslation();
   const store = useStore();
   const [now, setNow] = useS(new Date());
   useE(() => { const id = setInterval(() => setNow(new Date()), 1000); return () => clearInterval(id); }, []);
@@ -211,19 +217,20 @@ function Topbar({ onSearch, onNotif, notifBtnRef }) {
     <header className="topbar">
       <div className="crumbs">
         <Icons.Dashboard size={13}/>
-        <span style={{ cursor: "pointer" }} onClick={() => store.goto("overview")}>控制台</span>
+        <span style={{ cursor: "pointer" }} onClick={() => store.goto("overview")}>{t("shell.console")}</span>
         <Icons.Chevron size={11} className="sep"/>
-        <span className="cur">{PAGE_BY_ID[store.route.page]?.label || store.route.page}</span>
+        <span className="cur">{PAGE_BY_ID[store.route.page]?.labelKey ? t(PAGE_BY_ID[store.route.page].labelKey) : store.route.page}</span>
       </div>
       <div className="grow"/>
       <div className="search" onClick={onSearch} style={{ cursor: "pointer" }}>
         <Icons.Search size={13}/>
-        <span className="ellip" style={{ flex: 1, color: "var(--fg-faint)" }}>搜索服务器 / 客户机 / 镜像 / 告警...</span>
+        <span className="ellip" style={{ flex: 1, color: "var(--fg-faint)" }}>{t("shell.search")}</span>
         <kbd>⌘K</kbd>
       </div>
       <div className="row" style={{ gap: 10 }}>
         <SystemHealthChip/>
         <span className="mono" style={{ fontSize: 12, color: "var(--fg-mute)" }}>{time}</span>
+        <LanguageChoices/>
         <button ref={notifBtnRef} className="btn ghost icon" onClick={onNotif} style={{ position: "relative" }}>
           <Icons.Bell size={15}/>
           {store.alarms.filter(a => a.status === "active").length > 0 &&
@@ -236,14 +243,15 @@ function Topbar({ onSearch, onNotif, notifBtnRef }) {
 
 // 系统健康状态由活动告警推导（store 负责加载和刷新），点击进入告警中心。
 function SystemHealthChip() {
+  const { t } = useTranslation();
   const store = useStore();
   const active = store.alarms.filter(a => a.status === "active");
   const errors = active.filter(a => a.severity === "error").length;
   const cls = errors > 0 ? "rose" : active.length > 0 ? "amber" : "emerald";
   const dot = errors > 0 ? "err" : active.length > 0 ? "warn" : "live";
-  const text = active.length > 0 ? `${active.length} 条告警` : "系统正常";
+  const text = active.length > 0 ? t("shell.alarmCount", { count: active.length }) : t("shell.healthy");
   return (
-    <span className={`chip ${cls}`} style={{ cursor: "pointer" }} title="点击查看告警中心"
+    <span className={`chip ${cls}`} style={{ cursor: "pointer" }} title={t("shell.openAlarms")}
       onClick={() => store.goto("alarms")}>
       <span className={`dot ${dot}`}/> {text}
     </span>
@@ -251,6 +259,7 @@ function SystemHealthChip() {
 }
 
 function AppInner({ onLogout, account }) {
+  const { t } = useTranslation();
   const store = useStore();
   const page = store.route.page;
   const [searchOpen, setSearchOpen] = useS(false);
@@ -272,7 +281,7 @@ function AppInner({ onLogout, account }) {
 
   const pg = PAGE_BY_ID[page] || PAGE_BY_ID.overview;
   const Content = pg.component;
-  const head = typeof pg.header === "function" ? pg.header(store) : pg.header;
+  const head = pg.header ? { h: t(pg.header.hKey), s: pg.header.sKey ? t(pg.header.sKey) : undefined } : undefined;
 
   return (
     <div className="app" data-screen-label={page}>
@@ -297,6 +306,7 @@ function AppInner({ onLogout, account }) {
 }
 
 function App() {
+  useTranslation();
   const [user, setUser] = useS(() => (getToken() ? getStoredUser() : null));
   const [leaving, setLeaving] = useS(false);
 
@@ -322,4 +332,5 @@ function App() {
   return <StoreProvider><ConfirmProvider><AppInner onLogout={handleLogout} account={user}/></ConfirmProvider></StoreProvider>;
 }
 
-createRoot(document.getElementById('root')).render(<App/>);
+const rootEl = document.getElementById('root');
+if (rootEl) createRoot(rootEl).render(<App/>);

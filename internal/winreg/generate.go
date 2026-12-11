@@ -16,6 +16,7 @@ import (
 	"time"
 	"unicode/utf16"
 
+	"github.com/tianwei/diskless/internal/control/errs"
 	"github.com/tianwei/diskless/internal/driverinf"
 )
 
@@ -28,7 +29,7 @@ func IsSkipTemplate(err error) bool {
 }
 
 func skipTemplate(reason string) error {
-	return fmt.Errorf("%s%s", skipTemplatePrefix, reason)
+	return errs.Tag(fmt.Errorf("%s%s", skipTemplatePrefix, reason), "apiErr.115faef867", map[string]string{"a0": fmt.Sprintf("%s", reason)})
 }
 
 // InstancePresentPrefix 表示镜像里已经装着这台机器自己的网卡（例如它就是装系统的那台），原样开机即可。
@@ -75,7 +76,7 @@ type nicTarget struct {
 // 只复用镜像已发布的驱动包；未登记的上传包需先走 WinPE/DISM 适配，Linux 不伪造驱动库登记。
 func ApplyGenerated(ctx context.Context, windowsRoot, hive string, spec GenerateSpec) error {
 	if !validInstance.MatchString(spec.Instance) || !validGUID.MatchString(spec.GUID) || !validMAC.MatchString(spec.MAC) {
-		return generationFailure(fmt.Errorf("网卡模板参数无效"))
+		return generationFailure(errs.Tag(fmt.Errorf("网卡模板参数无效"), "apiErr.b3a235b5e8", nil))
 	}
 	ven := strings.ToUpper(spec.Vendor)
 	dev := strings.ToUpper(spec.Device)
@@ -94,7 +95,7 @@ func ApplyGenerated(ctx context.Context, windowsRoot, hive string, spec Generate
 	}
 	defer os.Remove(name)
 	if text, err := export(ctx, name, cs+"\\Enum\\"+spec.Instance); err == nil && strings.Contains(strings.ToLower(text), `"service"=`) {
-		return fmt.Errorf("%s%s", InstancePresentPrefix, spec.Instance)
+		return errs.Tag(fmt.Errorf("%s%s", InstancePresentPrefix, spec.Instance), "apiErr.c022373eb8", map[string]string{"a0": fmt.Sprintf("%s", spec.Instance)})
 	}
 	donorText, err := exportDonor(ctx, name, cs)
 	if err != nil {
@@ -221,7 +222,8 @@ func searchINF(windowsRoot, root string, ids []string, accept ...func(string) bo
 			cx, err = bindsNetAdapterCx(binaryPath)
 		}
 		if err != nil {
-			reason := fmt.Errorf("请检查网卡驱动 %s：无法确认系统启动驱动：%w", b.SysFile, err)
+			reason := errs.Tag(fmt.Errorf("请检查网卡驱动 %s：无法确认系统启动驱动：%w", b.SysFile, err), "apiErr.45a2dff82f", map[string]string{"a0": fmt.Sprintf("%s", b.SysFile), "a1": fmt.Sprintf("%s", err)})
+
 			var ioError *os.PathError
 			if errors.As(err, &ioError) {
 				transient = reason
@@ -231,7 +233,8 @@ func searchINF(windowsRoot, root string, ids []string, accept ...func(string) bo
 			return nil
 		}
 		if cx {
-			rejected = fmt.Errorf("网卡驱动 %s 使用 NetAdapterCx，不支持 iSCSI 无盘启动；请安装此网卡兼容的传统 NDIS 驱动，再做完整机型适配", b.SysFile)
+			rejected = errs.Tag(fmt.Errorf("网卡驱动 %s 使用 NetAdapterCx，不支持 iSCSI 无盘启动；请安装此网卡兼容的传统 NDIS 驱动，再做完整机型适配", b.SysFile), "apiErr.039f9a4118", map[string]string{"a0": fmt.Sprintf("%s", b.SysFile)})
+
 			return nil
 		}
 		score := 0
@@ -262,11 +265,11 @@ func searchINF(windowsRoot, root string, ids []string, accept ...func(string) bo
 
 func copyServiceBinary(windowsRoot, infPath, sysFile string, overwrite bool) error {
 	if !sysName.MatchString(sysFile) {
-		return fmt.Errorf("驱动服务文件名无效：%s", sysFile)
+		return errs.Tag(fmt.Errorf("驱动服务文件名无效：%s", sysFile), "apiErr.ee6b691ea7", map[string]string{"a0": fmt.Sprintf("%s", sysFile)})
 	}
 	src, err := findNamedFile(filepath.Dir(infPath), sysFile, 2)
 	if err != nil {
-		return fmt.Errorf("驱动目录里没有 %s", sysFile)
+		return errs.Tag(fmt.Errorf("驱动目录里没有 %s", sysFile), "apiErr.7f3054e22f", map[string]string{"a0": fmt.Sprintf("%s", sysFile)})
 	}
 	drivers, err := ensureDrivers(windowsRoot)
 	if err != nil {
@@ -342,7 +345,7 @@ func foldPath(root string, parts []string) (string, error) {
 			}
 		}
 		if found == "" {
-			return "", fmt.Errorf("缺少目录 %s", part)
+			return "", errs.Tag(fmt.Errorf("缺少目录 %s", part), "apiErr.f59b3dc1ce", map[string]string{"a0": fmt.Sprintf("%s", part)})
 		}
 		cur = filepath.Join(cur, found)
 	}
@@ -474,7 +477,7 @@ func identifyDonor(keys []regKey) (donorNIC, error) {
 
 func materialize(donorExport string, t nicTarget) (string, error) {
 	if !validCS.MatchString(t.ControlSet) || !validClass.MatchString(t.ClassKey) || !serviceName.MatchString(t.Service) || !sysName.MatchString(t.SysFile) {
-		return "", fmt.Errorf("网卡模板参数无效")
+		return "", errs.Tag(fmt.Errorf("网卡模板参数无效"), "apiErr.b3a235b5e8", nil)
 	}
 	keys := parseReg(donorExport)
 	donor, err := identifyDonor(keys)

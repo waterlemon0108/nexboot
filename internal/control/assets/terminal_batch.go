@@ -12,7 +12,7 @@ import (
 	"github.com/tianwei/diskless/internal/xlsx"
 )
 
-var ErrTerminalImportInvalid = errs.Invalid("终端导入文件无效")
+var ErrTerminalImportInvalid = errs.Tag(errs.Invalid("终端导入文件无效"), "apiErr.ed836ad9c1", nil)
 
 type TerminalImportError struct {
 	Row   int    `json:"row"`
@@ -285,6 +285,12 @@ type groupFullError struct{ group, from, to string }
 
 func (e groupFullError) Error() string {
 	return fmt.Sprintf("分组「%s」没有空闲地址（%s–%s 已全部分配）。请在「分组管理」中调大该组的最大客户机数，或改选其他分组", e.group, e.from, e.to)
+}
+
+func (e groupFullError) ErrorCode() string { return "termErr.groupFull" }
+
+func (e groupFullError) ErrorArgs() map[string]string {
+	return map[string]string{"group": e.group, "from": e.from, "to": e.to}
 }
 
 func (e groupFullError) Is(target error) bool { return errors.Is(ErrTerminalNoAvailableIP, target) }

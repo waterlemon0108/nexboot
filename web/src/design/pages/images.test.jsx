@@ -6,6 +6,7 @@ import { api } from '../../lib/api.js';
 import { StoreProvider, useStore } from '../store.jsx';
 import { ConfirmProvider } from '../overlay.jsx';
 import { PageImages } from './images.jsx';
+import i18n from '../../i18n.js';
 
 // 镜像页操作 镜像 → 配置 → 还原点 三级模型：守住选中变化时的级联加载，以及删除确认要点名受影响对象。
 
@@ -76,6 +77,39 @@ describe('镜像页', () => {
   const WAITING = {id:'install-1', task_id:'task-install-1', name:'Ubuntu 新镜像', phase:'waiting', os_type:'linux',
     mac:'7070FC0587A2', progress:0, message:'安装资源已准备好，请启动客户机'};
   const cardOf = async (name) => (await screen.findByText(name)).closest('[data-install-card]');
+
+  it('体检明细按编号显示当前语言', async () => {
+    await i18n.changeLanguage('en');
+    stubApi({
+      getImageHealth: async () => ({
+        Level: 'block',
+        Items: [{
+          name: 'msiscsi', level: 'block',
+          detail: '\\Windows\\System32\\drivers\\msiscsi.sys 缺失，网络启动必蓝屏',
+          detail_code: 'health.item.msiscsi.missing',
+        }],
+      }),
+    });
+    renderPage();
+    await userEvent.click(await screen.findByText('Win 11'));
+    await userEvent.click(await screen.findByRole('button', { name: 'Details 1' }));
+    expect(await screen.findByText(/msiscsi\.sys is missing/)).toBeTruthy();
+    expect(screen.queryByText(/网络启动必蓝屏/)).toBeNull();
+  });
+
+  it('列表文案跟着当前语言走', async () => {
+    await i18n.changeLanguage('en');
+    renderPage();
+    expect(await screen.findByRole('button', { name: 'Import image' })).toBeTruthy();
+    expect(await screen.findByText('Logical 32.0 GiB · Used 8.5 GiB')).toBeTruthy();
+    expect(screen.queryByText('导入镜像')).toBeNull();
+    expect(screen.queryByText('逻辑 32.0 GiB · 实占 8.5 GiB')).toBeNull();
+    await userEvent.click(screen.getByRole('button', { name: 'Configs' }));
+    expect(await screen.findByRole('columnheader', { name: 'Image' })).toBeTruthy();
+    expect(screen.queryByRole('columnheader', { name: '所属镜像' })).toBeNull();
+    expect(screen.getByRole('button', { name: 'New config' })).toBeTruthy();
+    expect(screen.queryByRole('button', { name: '新建配置' })).toBeNull();
+  });
 
   it('安装中的镜像以卡片出现在镜像列表，已完成和已取消的不出现，没有单独的安装任务入口', async () => {
     stubApi({listInstallations:async()=>list([FAILED, WAITING,

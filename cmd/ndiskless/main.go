@@ -25,6 +25,7 @@ import (
 	"github.com/tianwei/diskless/internal/control"
 	"github.com/tianwei/diskless/internal/control/adapt"
 	"github.com/tianwei/diskless/internal/control/assets"
+	"github.com/tianwei/diskless/internal/control/errs"
 	"github.com/tianwei/diskless/internal/control/hwprofile"
 	"github.com/tianwei/diskless/internal/control/identity"
 	"github.com/tianwei/diskless/internal/control/install"
@@ -330,6 +331,7 @@ func main() {
 	peSessions := pe.SessionService{Store: st, FilesDir: agent.EnsureFilesDir, Async: true, Logger: logger,
 		ReportBase: "http://" + net.JoinHostPort(cfg.PortalAddr, apiPort)}
 	winpeService.InUse = peSessions.InUse
+	winpeService.InUseClient = peSessions.InUseClient
 	peSessions.EnsureEnv = winpeService.EnsureForImage
 	modelAdaptService := &pe.ModelAdaptService{Store: st, Storage: agent, PE: &peSessions, PortalAddr: cfg.PortalAddr, Place: placeRouter}
 	peSessions.CHAPSecret = chapSecret
@@ -481,7 +483,7 @@ func main() {
 				return err
 			}
 			if node.APIURL == "" {
-				return fmt.Errorf("请恢复原安装节点「%s」后重试结束安装", req.NodeID)
+				return errs.Tag(fmt.Errorf("请恢复原安装节点「%s」后重试结束安装", req.NodeID), "apiErr.c392d1f879", map[string]string{"a0": fmt.Sprintf("%s", req.NodeID)})
 			}
 			return (remote.Client{BaseURL: node.APIURL, Token: cfg.ClusterToken}).CleanupInstallationResources(ctx, req)
 		},
@@ -645,7 +647,10 @@ func main() {
 		PrepareActiveDB: func(ctx context.Context) error {
 			copyDir, err := zfsClient.EnsureDBCopyDataset(ctx)
 			if err != nil {
-				return fmt.Errorf("%w（副本数据集不可用: %v）", ha.ErrNoDBCopy, err)
+				args := map[string]string{}
+				errs.EmbedArg(args, "a0", ha.ErrNoDBCopy)
+				errs.EmbedArg(args, "a1", err)
+				return errs.Tag(fmt.Errorf("%w（副本数据集不可用: %v）", ha.ErrNoDBCopy, err), "apiErr.8f35e7dd45", args)
 			}
 			src := filepath.Join(copyDir, "ndiskless.db")
 			data, err := os.ReadFile(src)
@@ -657,8 +662,9 @@ func main() {
 		// 计划切换前先排空：打一轮标记，等备机拉走（从 primary-serve 行观察）。
 		SyncBeforeSwitch: func(ctx context.Context) error {
 			if cfg.PeerURL == "" {
-				return fmt.Errorf("未配置对端（NDISKLESS_PEER_URL），无法计划切换")
+				return errs.Tag(fmt.Errorf("未配置对端（NDISKLESS_PEER_URL），无法计划切换"), "apiErr.51f1c0862e", nil)
 			}
+
 			// 自己打一轮作目标并暂停后台打标记，否则取样后、退位前冒出的新一轮谁也收不到。
 			// 退位会重启进程，暂停随之消失；排空失败则立即恢复。
 			latest, err := replicator.MarkForSwitch(ctx, 5*time.Minute)
@@ -698,9 +704,9 @@ func main() {
 				}
 			}
 			if len(lagging) == 1 && lagging[0] == "" {
-				return fmt.Errorf("没有正在拉取目录的备机，无人可接管（最新一轮 %s）", latest)
+				return errs.Tag(fmt.Errorf("没有正在拉取目录的备机，无人可接管（最新一轮 %s）", latest), "apiErr.43be452e48", map[string]string{"a0": fmt.Sprintf("%s", latest)})
 			}
-			return fmt.Errorf("备机 3 分钟内未拉取最新目录（%s）：%s，请检查它们的复制状态", latest, strings.Join(lagging, "、"))
+			return errs.Tag(fmt.Errorf("备机 3 分钟内未拉取最新目录（%s）：%s，请检查它们的复制状态", latest, strings.Join(lagging, "、")), "apiErr.eb21467c9c", map[string]string{"a0": fmt.Sprintf("%s", latest), "a1": fmt.Sprintf("%s", strings.Join(lagging, "、"))})
 		},
 	}
 	if cfg.PeerURL != "" && cfg.ClusterToken != "" {
@@ -711,7 +717,7 @@ func main() {
 		haController.CatchUp = func(ctx context.Context, from ha.PeerStatusClient, target string) error {
 			peer, ok := from.(ha.Peer)
 			if !ok {
-				return fmt.Errorf("对端不支持直接拉取目录")
+				return errs.Tag(fmt.Errorf("对端不支持直接拉取目录"), "apiErr.f2718881cb", nil)
 			}
 			peer.Self = selfAPIURL(cfg)
 			return catchUpTo(ctx, target,
@@ -990,6 +996,7 @@ func main() {
 		OnLocalSubnet:    localSubnetHas,
 		ResolveSelfAddr:  resolveSelfAddr,
 		AddressInUse:     func(ctx context.Context, ip string) []string { return assets.AddressUsers(ctx, st, ip) },
+		AddressUserItems: func(ctx context.Context, ip string) ([]string, string) { return assets.AddressUserItems(ctx, st, ip) },
 		NewToken:         randomHex32,
 		Reconfigure:      reconfigureForCluster(logger),
 	}
@@ -1347,7 +1354,7 @@ func forwardBootReadToWriter(cfg config.Config, apiPort string, logger *slog.Log
 	return func(ctx context.Context, path, rawQuery, clientIP, authorization string) (int, []byte, string, error) {
 		base := writerURL(cfg.PortalAddr, nodeSelfAddr(cfg), cfg.PeerURL, apiPort)
 		if base == "" || cfg.ClusterToken == "" {
-			return 0, nil, "", fmt.Errorf("本机不在集群里，无处转发")
+			return 0, nil, "", errs.Tag(fmt.Errorf("本机不在集群里，无处转发"), "apiErr.faffe819f9", nil)
 		}
 		target := strings.TrimSuffix(base, "/") + path
 		if rawQuery != "" {
@@ -1461,7 +1468,7 @@ func reconfigureForCluster(logger *slog.Logger) func(context.Context, ha.JoinPar
 		out, err := exec.CommandContext(ctx, "systemd-run", args...).CombinedOutput()
 		if err != nil {
 			logger.Error("cluster reconfigure launch failed", "role", role, "error", err, "output", string(out))
-			return fmt.Errorf("启动集群配置进程失败：%v", err)
+			return errs.Tag(fmt.Errorf("启动集群配置进程失败：%v", err), "apiErr.b0a4ba5c89", map[string]string{"a0": fmt.Sprintf("%v", err)})
 		}
 		logger.Info("cluster reconfigure launched", "role", role, "vip", p.VIP, "pool", p.Pool, "peers", peers)
 		return nil
@@ -1484,8 +1491,7 @@ func standbyMissingDBCopy(ctx context.Context, role, copyPath string, remount fu
 			return nil
 		}
 	}
-	return fmt.Errorf("本节点是备机且尚未收到主机的数据库副本，接管会丢失全部分组与客户机配置，" +
-		"因此不参与虚 IP 竞选。请确认主机在服务、且本机能拉到目录")
+	return errs.Tag(fmt.Errorf("本节点是备机且尚未收到主机的数据库副本，接管会丢失全部分组与客户机配置，"+"因此不参与虚 IP 竞选。请确认主机在服务、且本机能拉到目录"), "apiErr.d22d4ab657", nil)
 }
 
 func fileExists(path string) bool {
@@ -1541,7 +1547,7 @@ func bindDataPool(local, persisted, envDefault string, exists func(string) bool,
 		return pool, nil
 	}
 	if err := persist(pool); err != nil {
-		return pool, fmt.Errorf("记下本机数据池名失败（下次重启会重新推断）: %w", err)
+		return pool, errs.Tag(fmt.Errorf("记下本机数据池名失败（下次重启会重新推断）: %w", err), "apiErr.ee820bc11e", map[string]string{"a0": fmt.Sprintf("%s", err)})
 	}
 	return pool, nil
 }
@@ -1577,19 +1583,20 @@ func nodeHealth(st *store.SQLStore, zfsClient *zfs.Client, role string, localDat
 		pool := zfsClient.PoolName()
 		dbCopyPath := filepath.Join(zfs.DBCopyDir(pool), "ndiskless.db")
 		if _, err := os.Stat("/run/ndiskless.maintenance"); err == nil {
-			return fmt.Errorf("维护模式已开启（/run/ndiskless.maintenance 存在），本节点主动让出服务")
+			return errs.Tag(fmt.Errorf("维护模式已开启（/run/ndiskless.maintenance 存在），本节点主动让出服务"), "apiErr.82f5b6fc6d", nil)
 		}
 		if ha.StepDownActive("/run/ndiskless.step-down", time.Minute) {
 			// 刚降级过：暂不参选，留够时间让对端拿走 VIP；标记会自行过期。
-			return fmt.Errorf("本节点刚退位为备机，暂不参选（最多一分钟后自动恢复）")
+			return errs.Tag(fmt.Errorf("本节点刚退位为备机，暂不参选（最多一分钟后自动恢复）"), "apiErr.c23eec5521", nil)
 		}
 		if err := st.Ping(ctx); err != nil {
-			return fmt.Errorf("数据库无响应: %w", err)
+			return errs.Tag(fmt.Errorf("数据库无响应: %w", err), "apiErr.d3763ecdc0", map[string]string{"a0": fmt.Sprintf("%s", err)})
 		}
 		step("db_ping")
+
 		// 光能读不够：磁盘满或只读重挂时读都正常、写全失败，而本节点是唯一允许写的。
 		if err := st.CheckWritable(ctx); err != nil {
-			return fmt.Errorf("数据库不可写（磁盘满或文件只读）: %w", err)
+			return errs.Tag(fmt.Errorf("数据库不可写（磁盘满或文件只读）: %w", err), "apiErr.a13bdfd85d", map[string]string{"a0": fmt.Sprintf("%s", err)})
 		}
 		step("db_write")
 		status, err := pools.get(ctx, pool)
@@ -1599,14 +1606,15 @@ func nodeHealth(st *store.SQLStore, zfsClient *zfs.Client, role string, localDat
 			if unprovisionedNonStandby(localDataPool(), role) {
 				return nil
 			}
-			return fmt.Errorf("存储池 %s 不可读: %w", pool, err)
+			return errs.Tag(fmt.Errorf("存储池 %s 不可读: %w", pool, err), "apiErr.ebb7678cfa", map[string]string{"a0": fmt.Sprintf("%s", pool), "a1": fmt.Sprintf("%s", err)})
 		}
 		if status.Health != "" && status.Health != "ONLINE" {
-			return fmt.Errorf("存储池 %s 状态为 %s，请检查磁盘", pool, status.Health)
+			return errs.Tag(fmt.Errorf("存储池 %s 状态为 %s，请检查磁盘", pool, status.Health), "apiErr.5ae5455eb5", map[string]string{"a0": fmt.Sprintf("%s", pool), "a1": fmt.Sprintf("%s", status.Health)})
 		}
 		if !iscsi.Available() {
-			return fmt.Errorf("LIO 内核模块未加载（configfs 缺失），客户机无法连接磁盘")
+			return errs.Tag(fmt.Errorf("LIO 内核模块未加载（configfs 缺失），客户机无法连接磁盘"), "apiErr.7e5fddbe93", nil)
 		}
+
 		// 最后问「就算 VIP 给我，我顶得上吗」：前面查的是本机好不好，这项查的是能不能当主机，keepalived 要的是后者。
 		if err := standbyMissingDBCopy(ctx, role, dbCopyPath, zfsClient.EnsureDBCopyDataset); err != nil {
 			return err

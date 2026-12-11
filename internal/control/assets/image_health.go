@@ -12,7 +12,7 @@ import (
 )
 
 // ErrImageHealthBlocked 是 C-12 门禁：最新体检为阻断级的镜像不能绑定到分组。
-var ErrImageHealthBlocked = errs.Invalid("镜像体检结果为阻断级")
+var ErrImageHealthBlocked = errs.Tag(errs.Invalid("镜像体检结果为阻断级"), "apiErr.823da93eaa", nil)
 
 type HealthCheckResult struct {
 	TaskID string `json:"task_id"`
@@ -33,7 +33,7 @@ func (s ImageService) RunHealthCheck(ctx context.Context, imageID string) (Healt
 	}
 	if img.Purpose == domain.ImagePurposeData {
 		s.dropHealthReport(ctx, img.ID)
-		return HealthCheckResult{}, errs.Invalid(fmt.Sprintf("「%s」是数据盘，里面没有系统，不需要体检", img.Name))
+		return HealthCheckResult{}, errs.Tag(errs.Invalid(fmt.Sprintf("「%s」是数据盘，里面没有系统，不需要体检", img.Name)), "apiErr.0a4e0424d7", map[string]string{"a0": fmt.Sprintf("%s", img.Name)})
 	}
 	task, err := s.runner().Run(ctx, domain.TaskTypeImageHealthCheck, img.ID, func(ctx context.Context, task domain.Task) error {
 		return s.executeHealthCheck(ctx, task, img)
@@ -60,7 +60,7 @@ func (s ImageService) executeHealthCheck(ctx context.Context, task domain.Task, 
 	}
 	items := make([]domain.HealthCheckItem, 0, len(report.Items))
 	for _, item := range report.Items {
-		items = append(items, domain.HealthCheckItem{Name: item.Name, Level: item.Level, Detail: item.Detail})
+		items = append(items, domain.HealthCheckItem{Name: item.Name, Level: item.Level, Detail: item.Detail, DetailCode: item.DetailCode, DetailArgs: item.DetailArgs})
 	}
 	record := domain.ImageHealthReport{
 		ID:             "health-" + img.ID,

@@ -1,3 +1,5 @@
+import { textFromCode } from './text.js';
+
 // Go 后端 API 的轻量 fetch 封装。
 // 领域结构体没有 json tag，实体字段为 PascalCase（ID、Name、OSType、MAC、IP、State、IsSuper、Capacity…）。
 // 列表接口返回 { items, total }。
@@ -44,6 +46,35 @@ export const onUnauthorized = (() => {
   };
 })();
 
+function localizedBody(body) {
+  if (!body || typeof body !== 'object') return '';
+  if (Array.isArray(body.parts) && body.parts.length) {
+    const lines = body.parts.map((part) => (part && part.code ? textFromCode(part.code, part.args, '') : ''));
+    if (lines.every(Boolean)) return lines.join(textFromCode('common.clauseSep', {}, '；'));
+  }
+  if (body.code) return textFromCode(body.code, body.args, body.message || body.error || '');
+  return body.message || body.error || '';
+}
+
+function apiError(message, code) {
+  const err = new Error(message);
+  if (code) err.code = code;
+  return err;
+}
+
+async function parseError(res) {
+  const raw = (await res.text().catch(() => '')).trim();
+  const ct = res.headers.get('Content-Type') || '';
+  if (ct.includes('application/json') && raw) {
+    try {
+      const body = JSON.parse(raw);
+      const text = localizedBody(body);
+      if (text) return { text, code: (body && body.code) || '' };
+    } catch { /* 解析不了就用原文 */ }
+  }
+  return { text: raw, code: '' };
+}
+
 async function request(path, { method = 'GET', body, formData, raw } = {}) {
   const headers = {};
   const token = getToken();
@@ -57,18 +88,23 @@ async function request(path, { method = 'GET', body, formData, raw } = {}) {
   }
   const res = await fetch(path, { method, headers, body: payload });
   if (res.status === 401) {
-    // 登录接口的 401 是密码不对而非会话过期，原样展示后端的说法。
+    // 登录接口的 401 是密码不对而非会话过期。纯文本仍原样展示；带翻译键的 JSON 按当前语言显示。
     if (path === '/api/login') {
-      const text = (await res.text().catch(() => '')).trim();
-      throw new Error(text || '用户名或密码错误');
+      const { text, code } = await parseError(res);
+      throw apiError(text || textFromCode('common.badLogin', {}, '用户名或密码错误'), code);
     }
     clearSession();
     onUnauthorized.emit();
-    throw new Error('登录已失效，请重新登录');
+    const ct = res.headers.get('Content-Type') || '';
+    if (ct.includes('application/json')) {
+      const { text, code } = await parseError(res);
+      if (text) throw apiError(text, code);
+    }
+    throw new Error(textFromCode('common.sessionExpired', {}, '登录已失效，请重新登录'));
   }
   if (!res.ok) {
-    const text = (await res.text().catch(() => '')).trim();
-    throw new Error(text || `请求失败 (${res.status})`);
+    const { text, code } = await parseError(res);
+    throw apiError(text || textFromCode('common.requestFailed', { status: res.status }, `请求失败 (${res.status})`), code);
   }
   if (raw) return res;
   if (res.status === 204) return null;
@@ -118,7 +154,10 @@ export const api = {
       },
       body: blob,
     });
-    if (!res.ok) throw new Error((await res.text()) || `上传失败 (${res.status})`);
+    if (!res.ok) {
+      const { text, code } = await parseError(res);
+      throw apiError(text || textFromCode('common.uploadFailed', { status: res.status }, `上传失败 (${res.status})`), code);
+    }
     return res.json();
   },
   exportImageTicket: (id, compress) =>

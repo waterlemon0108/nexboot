@@ -629,3 +629,27 @@ func TestGroupUpdateRefusesSystemChangeWhileATerminalRuns(t *testing.T) {
 		t.Fatalf("system change with all terminals off: %v", err)
 	}
 }
+
+func TestGroupCustomErrorsExposeTranslationCodes(t *testing.T) {
+	tooSmall := GroupRangeTooSmall{
+		Group:     domain.Group{Name: "A1"},
+		Terminals: 12,
+		Addresses: 10,
+	}
+	code, args := errs.Code(tooSmall)
+	if code != "groupErr.rangeTooSmall" || args["group"] != "A1" || args["terminals"] != "12" || args["addresses"] != "10" {
+		t.Fatalf("GroupRangeTooSmall code=%q args=%+v", code, args)
+	}
+	if !errors.Is(tooSmall, errs.ErrInvalid) {
+		t.Fatalf("expected ErrInvalid match")
+	}
+
+	gwErr := groupNetworkProblem{gateway: "10.0.0.1", subnet: "192.168.1.0/24"}
+	code, args = errs.Code(gwErr)
+	if code != "groupErr.gatewaySubnet" || args["gateway"] != "10.0.0.1" || args["subnet"] != "192.168.1.0/24" {
+		t.Fatalf("groupNetworkProblem code=%q args=%+v", code, args)
+	}
+	if !errors.Is(gwErr, ErrGroupInvalidNetwork) || !errors.Is(gwErr, errs.ErrInvalid) {
+		t.Fatalf("expected ErrGroupInvalidNetwork & ErrInvalid match")
+	}
+}

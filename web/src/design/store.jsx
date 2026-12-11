@@ -1,8 +1,10 @@
 // 基于 React context 的全局状态（路由、提示、加载好的集合）。UI 基础组件在 overlay.jsx / primitives.jsx。
 import React from 'react';
+import { useTranslation } from 'react-i18next';
 import { api as backendApi } from '../lib/api.js';
 import { onMutation } from '../lib/hooks.js';
-import { TASK_LABELS, fmtDateTime, fmtTime } from '../lib/format.js';
+import { fmtDateTime, fmtTime } from '../lib/format.js';
+import { textFromCode } from '../lib/text.js';
 
 const StoreCtx = React.createContext(null);
 
@@ -20,8 +22,11 @@ const mapImage = (im) => ({
 });
 const mapTask = (t) => ({
   id: t.ID,
-  type: TASK_LABELS[t.Type] || t.Type,
-  target: t.TargetRef || t.Message || "—",
+  type: t.Type,
+  target: t.TargetRef || "",
+  message: t.Message || "",
+  messageCode: t.MessageCode || "",
+  messageArgs: t.MessageArgs || null,
   progress: t.Progress || 0,
   status: t.Status === "success" ? "done" : t.Status === "failed" ? "failed" : t.Status === "running" ? "running" : "waiting",
   started: fmtTime(t.CreatedAt),
@@ -124,7 +129,8 @@ function StoreProvider({ children }) {
         keepIfSame(setAlarms, (rawAlarms || []).map(a => ({
           id: a.ID, severity: a.Severity,
           status: a.Status === "recovered" ? "recovered" : a.Status === "acknowledged" ? "acknowledged" : "active",
-          type: a.Type, resource: a.Resource, value: a.Value, threshold: a.Threshold,
+          type: a.Type, message: a.Message, messageCode: a.MessageCode, messageArgs: a.MessageArgs,
+          resource: a.Resource, value: a.Value, threshold: a.Threshold,
           time: fmtDateTime(a.UpdatedAt || a.CreatedAt),
         })));
       }
@@ -164,10 +170,11 @@ function sameContent(a, b) {
 }
 
 function ToastStack({ toasts, onDismiss }) {
+  const { t: tr } = useTranslation();
   return (
     <div style={{ position: "fixed", top: 24, left: "50%", transform: "translateX(-50%)", zIndex: "var(--z-toast)", display: "flex", flexDirection: "column", alignItems: "center", gap: 8, pointerEvents: "none" }}>
       {toasts.map(t => (
-        <div key={t.id} className="card" onClick={() => onDismiss && onDismiss(t.id)} title="点击关闭" style={{
+        <div key={t.id} className="card" onClick={() => onDismiss && onDismiss(t.id)} title={tr("shell.dismiss")} style={{
           padding: "10px 14px", display: "flex", alignItems: "center", gap: 10, minWidth: 260, maxWidth: "min(560px, 90vw)", pointerEvents: "auto", cursor: "pointer",
           borderColor: t.kind === "ok" ? "oklch(0.55 0.1 155 / 0.5)" : t.kind === "err" ? "oklch(0.55 0.14 18 / 0.5)" : "var(--line)",
           background: t.kind === "ok" ? "var(--emerald-soft)" : t.kind === "err" ? "var(--rose-soft)" : "var(--bg-2)",

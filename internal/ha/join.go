@@ -7,6 +7,8 @@ import (
 	"fmt"
 	"net/http"
 	"strings"
+
+	"github.com/tianwei/diskless/internal/control/errs"
 )
 
 // JoinRequest 是运维在「加入集群」表单里填写的全部内容：集群 VIP 和集群令牌。
@@ -37,9 +39,9 @@ func (p JoinParams) StartsKeepalivedNow() bool { return p.Role == "active" }
 
 // 加入节点可能遇到的拒绝，映射到不同 HTTP 状态码，让界面区分「需要在本机处理」和「集群连不上」。
 var (
-	ErrAlreadyClustered   = errors.New("本机已在集群中，无需再次加入")
-	ErrNoPoolToJoin       = errors.New("请先在本机建好数据池，再加入集群")
-	ErrClusterUnreachable = errors.New("连接集群失败，请检查 VIP、令牌和网络")
+	ErrAlreadyClustered   = errs.Tag(errors.New("本机已在集群中，无需再次加入"), "apiErr.c757797ac0", nil)
+	ErrNoPoolToJoin       = errs.Tag(errors.New("请先在本机建好数据池，再加入集群"), "apiErr.15f6a0521f", nil)
+	ErrClusterUnreachable = errs.Tag(errors.New("连接集群失败，请检查 VIP、令牌和网络"), "apiErr.0e33dc8c50", nil)
 )
 
 // JoinService 是界面发起入盟时加入节点一侧的逻辑：检查本机就绪（有池、尚未入盟），
@@ -75,7 +77,7 @@ func (s JoinService) Adopt(ctx context.Context, req JoinRequest) error {
 func (s JoinService) join(ctx context.Context, req JoinRequest, requirePool bool) error {
 	req.VIP, req.ClusterToken = strings.TrimSpace(req.VIP), strings.TrimSpace(req.ClusterToken)
 	if req.VIP == "" || req.ClusterToken == "" {
-		return errors.New("请填写集群 VIP 和集群令牌")
+		return errs.Tag(errors.New("请填写集群 VIP 和集群令牌"), "apiErr.71b3c8dd2f", nil)
 	}
 	if err := validateVIP(req.VIP); err != nil {
 		return err
@@ -89,12 +91,16 @@ func (s JoinService) join(ctx context.Context, req JoinRequest, requirePool bool
 	vipBase := fmt.Sprintf("http://%s:%s", req.VIP, s.APIPort)
 	jc, err := s.FetchConfig(ctx, vipBase, req.ClusterToken)
 	if err != nil {
-		return fmt.Errorf("%w：%v", ErrClusterUnreachable, err)
+		args := map[string]string{}
+		errs.EmbedArg(args, "a0", ErrClusterUnreachable)
+		errs.EmbedArg(args, "a1", err)
+		return errs.Tag(fmt.Errorf("%w：%v", ErrClusterUnreachable, err), "apiErr.231eeecf28", args)
 	}
 	self, err := s.ResolveSelfAddr(req.VIP)
 	if err != nil {
-		return fmt.Errorf("无法确定本机地址：%v", err)
+		return errs.Tag(fmt.Errorf("无法确定本机地址：%v", err), "apiErr.cad094ce1d", map[string]string{"a0": fmt.Sprintf("%v", err)})
 	}
+
 	// 本机已有池就保留自己的池名，改成集群的会让它找不到自己的数据。
 	// 还没有池（出厂态被纳管）时才用集群池名作初值。
 	pool := jc.Pool
@@ -130,7 +136,7 @@ func (s JoinService) join(ctx context.Context, req JoinRequest, requirePool bool
 func (s JoinService) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	var req JoinRequest
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
-		writeJoinError(w, http.StatusBadRequest, "请求格式不正确")
+		writeJoinError(w, http.StatusBadRequest, errs.Tag(errs.Invalid("请求格式不正确"), "apiErr.join.badBody", nil))
 		return
 	}
 	err := s.Join(r.Context(), req)
@@ -144,7 +150,7 @@ func (s JoinService) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		})
 		return
 	}
-	writeJoinError(w, joinStatus(err), err.Error())
+	writeJoinError(w, joinStatus(err), err)
 }
 
 // joinStatus 把加入失败映射为界面据以区分的 HTTP 状态码。
@@ -160,7 +166,34 @@ func joinStatus(err error) int {
 	}
 }
 
-// writeJoinError 用纯文本应答，让文案原样到达运维：前端会直接展示失败请求的 body，这些文案本身就是操作指引。
-func writeJoinError(w http.ResponseWriter, code int, msg string) {
-	http.Error(w, msg, code)
+// writeJoinError 把加入或建集群的失败交给界面。有翻译键时写 JSON，界面按当前语言显示；没有键的仍是纯文本。
+func writeJoinError(w http.ResponseWriter, status int, err error) {
+	if err == nil {
+		return
+	}
+	var coded interface {
+		ErrorCode() string
+		ErrorArgs() map[string]string
+	}
+	if errors.As(err, &coded) && coded.ErrorCode() != "" {
+		args := coded.ErrorArgs()
+		if args == nil {
+			args = map[string]string{}
+		}
+		w.Header().Set("Content-Type", "application/json; charset=utf-8")
+		w.WriteHeader(status)
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"code": coded.ErrorCode(), "args": args, "message": err.Error(),
+		})
+		return
+	}
+	http.Error(w, err.Error(), status)
+}
+
+// writePlainCoded 给集群内部的纯文本失败带上翻译键。正文保持原文，避免对端把 JSON 当成说明文字拼进去。
+func writePlainCoded(w http.ResponseWriter, status int, code, msg string) {
+	if code != "" {
+		w.Header().Set("Nexboot-Error-Code", code)
+	}
+	http.Error(w, msg, status)
 }

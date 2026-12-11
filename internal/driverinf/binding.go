@@ -5,6 +5,8 @@ import (
 	"path"
 	"strconv"
 	"strings"
+
+	"github.com/tianwei/diskless/internal/control/errs"
 )
 
 // NICBinding 是一份网卡 INF 里，某块设备对应的安装节、服务，以及 Windows 安装时写进驱动键和设备键的内容。
@@ -56,7 +58,7 @@ func Binding(data []byte, ids ...string) (NICBinding, error) {
 	}
 	sections := parseSections(text)
 	if len(sections) == 0 {
-		return NICBinding{}, fmt.Errorf("不是有效的驱动文件")
+		return NICBinding{}, errs.Tag(fmt.Errorf("不是有效的驱动文件"), "apiErr.8987414b32", nil)
 	}
 	table := stringsTable(sections)
 	resolve := func(v string) string { return replaceTokens(v, table) }
@@ -78,10 +80,10 @@ func Binding(data []byte, ids ...string) (NICBinding, error) {
 		}
 	}
 	if !strings.EqualFold(className, "Net") {
-		return NICBinding{}, fmt.Errorf("驱动类不是 Net")
+		return NICBinding{}, errs.Tag(fmt.Errorf("驱动类不是 Net"), "apiErr.9f1475f67b", nil)
 	}
 	if len(ids) == 0 {
-		return NICBinding{}, fmt.Errorf("没有设备硬件 ID")
+		return NICBinding{}, errs.Tag(fmt.Errorf("没有设备硬件 ID"), "apiErr.b1e3a37425", nil)
 	}
 	for i := range ids {
 		ids[i] = strings.ToUpper(strings.TrimSpace(ids[i]))
@@ -139,18 +141,18 @@ func Binding(data []byte, ids ...string) (NICBinding, error) {
 		}
 	}
 	if best.section == "" {
-		return NICBinding{}, fmt.Errorf("驱动文件里没有 %s", ids[0])
+		return NICBinding{}, errs.Tag(fmt.Errorf("驱动文件里没有 %s", ids[0]), "apiErr.e9583467ca", map[string]string{"a0": fmt.Sprintf("%s", ids[0])})
 	}
 	svcName, svcSection := addServiceFor(sections, best.section)
 	svcName = resolve(svcName)
 	svcSection = resolve(svcSection)
 	if svcName == "" {
-		return NICBinding{}, fmt.Errorf("安装节 %s 没有 AddService", best.section)
+		return NICBinding{}, errs.Tag(fmt.Errorf("安装节 %s 没有 AddService", best.section), "apiErr.7c00d7bb0c", map[string]string{"a0": fmt.Sprintf("%s", best.section)})
 	}
 	svc := sections[strings.ToLower(svcSection)]
 	binary := resolve(serviceValue(svc, "servicebinary"))
 	if binary == "" {
-		return NICBinding{}, fmt.Errorf("服务 %s 没有 ServiceBinary", svcName)
+		return NICBinding{}, errs.Tag(fmt.Errorf("服务 %s 没有 ServiceBinary", svcName), "apiErr.13ab36e96b", map[string]string{"a0": fmt.Sprintf("%s", svcName)})
 	}
 	start := 3
 	if raw := serviceValue(svc, "starttype"); raw != "" {
@@ -186,7 +188,7 @@ func Binding(data []byte, ids ...string) (NICBinding, error) {
 		case "*ifconnectorpresent", "*connectiontype", "*directiontype", "*accesstype", "*hardwareloopback":
 			n, err := strconv.ParseUint(strings.TrimSpace(v), 0, 32)
 			if err != nil {
-				return NICBinding{}, fmt.Errorf("安装节 %s 的 %s 不是有效 DWORD：%q", best.section, e.key, v)
+				return NICBinding{}, errs.Tag(fmt.Errorf("安装节 %s 的 %s 不是有效 DWORD：%q", best.section, e.key, v), "apiErr.5341d5b5c6", map[string]string{"a0": fmt.Sprintf("%s", best.section), "a1": fmt.Sprintf("%s", e.key), "a2": fmt.Sprintf("%q", v)})
 			}
 			b.DriverReg = append(b.DriverReg, RegEntry{Name: e.key, Kind: RegDword, Dword: uint32(n)})
 		case "addreg":

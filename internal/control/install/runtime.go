@@ -22,6 +22,7 @@ import (
 
 	"github.com/tianwei/diskless/internal/boot/tftpassets"
 	"github.com/tianwei/diskless/internal/control/adapt"
+	"github.com/tianwei/diskless/internal/control/errs"
 	"github.com/tianwei/diskless/internal/control/pe"
 	"github.com/tianwei/diskless/internal/domain"
 	"github.com/tianwei/diskless/internal/storage/iscsi"
@@ -62,21 +63,21 @@ func (r Runtime) RedactSecrets(s domain.InstallSession, b []byte) []byte {
 // Prepare pins the ISO before use; subsequent file requests only read the prepared manifest.
 func (r Runtime) Prepare(ctx context.Context, s domain.InstallSession) (MediaFiles, error) {
 	if r.FilesDir == nil {
-		return MediaFiles{}, fmt.Errorf("请先创建存储池")
+		return MediaFiles{}, errs.Tag(fmt.Errorf("请先创建存储池"), "apiErr.97fbc2e413", nil)
 	}
 	root, err := r.FilesDir(ctx)
 	if err != nil {
 		return MediaFiles{}, err
 	}
 	if !safeMediaID(s.ID) {
-		return MediaFiles{}, fmt.Errorf("安装会话标识无效")
+		return MediaFiles{}, errs.Tag(fmt.Errorf("安装会话标识无效"), "apiErr.6b92707948", nil)
 	}
 	dir := filepath.Join(root, "installations", s.ID)
 	manifest := filepath.Join(dir, "media.json")
 	m := MediaFiles{Dir: dir, Files: map[string]string{}, Content: map[string][]byte{}}
 	if b, err := os.ReadFile(manifest); err == nil {
 		if err := json.Unmarshal(b, &m); err != nil {
-			return m, fmt.Errorf("安装资源清单损坏，请重新创建安装任务")
+			return m, errs.Tag(fmt.Errorf("安装资源清单损坏，请重新创建安装任务"), "apiErr.a859e6df87", nil)
 		}
 	} else {
 		if !os.IsNotExist(err) {
@@ -99,7 +100,7 @@ func (r Runtime) Prepare(ctx context.Context, s domain.InstallSession) (MediaFil
 		}
 		need := info.Size()*3 + 2<<30
 		if int64(stat.Bavail)*int64(stat.Bsize) < need {
-			return m, fmt.Errorf("安装资源目录空间不足，至少需要 %d GiB；请清理存储池", (need+(1<<30)-1)>>30)
+			return m, errs.Tag(fmt.Errorf("安装资源目录空间不足，至少需要 %d GiB；请清理存储池", (need+(1<<30)-1)>>30), "apiErr.dbf82fa0ac", map[string]string{"a0": fmt.Sprintf("%d", (need+(1<<30)-1)>>30)})
 		}
 		iso := filepath.Join(dir, "media.iso")
 		sum, err := pinISO(ctx, source, iso, s.SourceSHA256)
@@ -122,7 +123,7 @@ func (r Runtime) Prepare(ctx context.Context, s domain.InstallSession) (MediaFil
 		}
 		extract := func(entry, name string) error {
 			if entry == "" {
-				return fmt.Errorf("安装文件缺少 %s，请使用完整的官方 ISO", name)
+				return errs.Tag(fmt.Errorf("安装文件缺少 %s，请使用完整的官方 ISO", name), "apiErr.d098d35486", map[string]string{"a0": fmt.Sprintf("%s", name)})
 			}
 			dest := filepath.Join(dir, name)
 			if err := extractMember(ctx, iso, entry, dest); err != nil {
@@ -173,7 +174,7 @@ func (r Runtime) Prepare(ctx context.Context, s domain.InstallSession) (MediaFil
 			cmd.Stdin = strings.NewReader(s.Password + "\n")
 			pw, err := cmd.Output()
 			if err != nil {
-				return m, fmt.Errorf("无法生成 Linux 安装账户，请确认服务器已安装 openssl")
+				return m, errs.Tag(fmt.Errorf("无法生成 Linux 安装账户，请确认服务器已安装 openssl"), "apiErr.657a23ff57", nil)
 			}
 			if err := os.WriteFile(filepath.Join(dir, "password.hash"), bytes.TrimSpace(pw), 0600); err != nil {
 				return m, err
@@ -337,7 +338,7 @@ func pinISO(ctx context.Context, src, dest, expected string) (string, error) {
 			return "", err
 		}
 		if expected != "" && sum != expected {
-			return "", fmt.Errorf("安装文件已变化，请重新选择并识别 ISO")
+			return "", errs.Tag(fmt.Errorf("安装文件已变化，请重新选择并识别 ISO"), "installErr.isoChanged", nil)
 		}
 		return sum, os.Rename(link, dest)
 	}
@@ -363,7 +364,7 @@ func pinISO(ctx context.Context, src, dest, expected string) (string, error) {
 	sum := hex.EncodeToString(h.Sum(nil))
 	// 新建的安装没有期望值，只记下算出的；重新开始安装带着原会话的值，换了文件就拦下。
 	if expected != "" && sum != expected {
-		return "", fmt.Errorf("安装文件已变化，请重新选择并识别 ISO")
+		return "", errs.Tag(fmt.Errorf("安装文件已变化，请重新选择并识别 ISO"), "installErr.isoChanged", nil)
 	}
 	return sum, os.Rename(tmp.Name(), dest)
 }
@@ -391,7 +392,7 @@ func extractMember(ctx context.Context, iso, entry, dest string) error {
 	err = cmd.Run()
 	ce := f.Close()
 	if err != nil {
-		return fmt.Errorf("提取安装文件 %s 失败，请检查 ISO 完整性", entry)
+		return errs.Tag(fmt.Errorf("提取安装文件 %s 失败，请检查 ISO 完整性", entry), "apiErr.16a631c8ec", map[string]string{"a0": fmt.Sprintf("%s", entry)})
 	}
 	if ce != nil {
 		return ce
@@ -425,13 +426,13 @@ func extractWIMMember(ctx context.Context, wim string, index int, entry, dest st
 	ce := f.Close()
 	if err != nil {
 		if errors.Is(err, exec.ErrNotFound) {
-			return fmt.Errorf("请在镜像所在服务器安装 wimtools 后重试：找不到 wimlib-imagex")
+			return errs.Tag(fmt.Errorf("请在镜像所在服务器安装 wimtools 后重试：找不到 wimlib-imagex"), "apiErr.72df46d4b4", nil)
 		}
 		var exit *exec.ExitError
 		if errors.As(err, &exit) && exit.ExitCode() == 49 {
 			return wimMemberMissing{entry, index}
 		}
-		return fmt.Errorf("提取 Windows 安装文件 %s 失败，请检查 ISO 完整性和服务器存储后重试：%w；%s", entry, err, strings.TrimSpace(string(stderr)))
+		return errs.Tag(fmt.Errorf("提取 Windows 安装文件 %s 失败，请检查 ISO 完整性和服务器存储后重试：%w；%s", entry, err, strings.TrimSpace(string(stderr))), "apiErr.bd0a64290b", map[string]string{"a0": fmt.Sprintf("%s", entry), "a1": fmt.Sprintf("%s", err), "a2": fmt.Sprintf("%s", strings.TrimSpace(string(stderr)))})
 	}
 	if ce != nil {
 		return ce
@@ -449,9 +450,18 @@ func (e wimMemberMissing) Error() string {
 	return fmt.Sprintf("请选择包含 %s 的 Windows ISO；所选版本 %d 缺少此安装文件", e.entry, e.index)
 }
 
+func (e wimMemberMissing) ErrorCode() string { return "installErr.wimMemberMissing" }
+
+func (e wimMemberMissing) ErrorArgs() map[string]string {
+	return map[string]string{
+		"entry": e.entry,
+		"index": strconv.Itoa(e.index),
+	}
+}
+
 func (r Runtime) Render(_ context.Context, s domain.InstallSession, m MediaFiles) (string, error) {
 	if s.Phase == "installing" {
-		return "", fmt.Errorf("安装已开始，请查看任务与日志；中断后请取消本次安装再重新创建，禁止重复格式化")
+		return "", errs.Tag(fmt.Errorf("安装已开始，请查看任务与日志；中断后请取消本次安装再重新创建，禁止重复格式化"), "apiErr.b4cc865105", nil)
 	}
 	base := r.base(s)
 	lines := []string{"#!ipxe", "iseq ${platform} efi || goto unsupported", "set keep-san 1", "set initiator-iqn " + iscsi.InitiatorIQN(s.MAC)}
@@ -483,12 +493,12 @@ func (r Runtime) Render(_ context.Context, s domain.InstallSession, m MediaFiles
 	} else if isAnaconda(s.Distribution) {
 		label := string(m.Content["media-label"])
 		if label == "" {
-			return "", fmt.Errorf("RHEL 系安装资源缺少介质卷标，请重试准备安装资源")
+			return "", errs.Tag(fmt.Errorf("RHEL 系安装资源缺少介质卷标，请重试准备安装资源"), "apiErr.9e1896f5cf", nil)
 		}
 		updates := ""
 		if strings.Split(s.Version, ".")[0] == "7" {
 			if len(m.Content["nd-el7-updates.img"]) == 0 {
-				return "", fmt.Errorf("CentOS/RHEL 7 安装兼容更新尚未准备好，请重试准备安装资源")
+				return "", errs.Tag(fmt.Errorf("CentOS/RHEL 7 安装兼容更新尚未准备好，请重试准备安装资源"), "apiErr.810e9da678", nil)
 			}
 			updates = " inst.updates=" + base + "nd-el7-updates.img"
 		}

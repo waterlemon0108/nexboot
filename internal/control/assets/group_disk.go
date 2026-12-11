@@ -13,11 +13,11 @@ import (
 )
 
 var (
-	ErrGroupDiskExists              = errs.Conflict("该挂载目标已存在")
-	ErrGroupDiskMountTargetRequired = errs.Invalid("挂载目标必填")
-	ErrGroupDiskBadLetter           = errs.Invalid("Windows 分组的数据盘盘符必须是 D: 到 Z: 的单个盘符")
-	ErrGroupDiskBadPath             = errs.Invalid("Linux 分组的数据盘挂载点要写成 /data 这样的绝对路径，不能是 / 或 /etc、/usr 等系统目录，也不能带 .. 或结尾的 /")
-	ErrGroupDiskMismatch            = errs.Invalid("数据盘的镜像与配置不匹配")
+	ErrGroupDiskExists              = errs.Tag(errs.Conflict("该挂载目标已存在"), "apiErr.3f17132187", nil)
+	ErrGroupDiskMountTargetRequired = errs.Tag(errs.Invalid("挂载目标必填"), "apiErr.b5746c1049", nil)
+	ErrGroupDiskBadLetter           = errs.Tag(errs.Invalid("Windows 分组的数据盘盘符必须是 D: 到 Z: 的单个盘符"), "apiErr.7630e3f1a1", nil)
+	ErrGroupDiskBadPath             = errs.Tag(errs.Invalid("Linux 分组的数据盘挂载点要写成 /data 这样的绝对路径，不能是 / 或 /etc、/usr 等系统目录，也不能带 .. 或结尾的 /"), "apiErr.1998204abf", nil)
+	ErrGroupDiskMismatch            = errs.Tag(errs.Invalid("数据盘的镜像与配置不匹配"), "apiErr.614f1e6031", nil)
 )
 
 type GroupDiskService struct {
@@ -140,7 +140,7 @@ func (s GroupDiskService) prepareGroupDisk(ctx context.Context, groupID string, 
 	}
 	// 旧记录可能仍指向「用途」出现前的系统镜像；新数据盘只能来自数据盘镜像。
 	if img.Purpose != domain.ImagePurposeData {
-		return domain.GroupDisk{}, errs.Invalid(fmt.Sprintf("%s 是系统盘镜像，不能作数据盘；请选数据盘镜像，或在镜像详情里把它的用途改为数据盘", img.Name))
+		return domain.GroupDisk{}, errs.Tag(errs.Invalid(fmt.Sprintf("%s 是系统盘镜像，不能作数据盘；请选数据盘镜像，或在镜像详情里把它的用途改为数据盘", img.Name)), "apiErr.dd76032ecb", map[string]string{"a0": fmt.Sprintf("%s", img.Name)})
 	}
 	cfg, err := s.Store.Configs().Get(ctx, configID)
 	if err != nil {

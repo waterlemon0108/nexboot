@@ -1,15 +1,17 @@
 // 公共格式化函数和标签表，各页面统一从这里取。
+import { textFromCode } from './text.js';
+
 export const pad2 = (n) => String(n).padStart(2, "0");
 
 // 只缩短界面显示；API、版本比较和悬停提示仍使用完整构建号。
 export const fmtVersion = (value) => {
   const raw = String(value || "").trim();
   if (!raw) return "—";
-  if (raw === "dev") return "开发版";
+  if (raw === "dev") return textFromCode("version.dev", {}, "开发版");
   const build = raw.match(/^[0-9a-f]{7,40}(-dirty)?-.*?(\d{4})(\d{2})(\d{2})-(r\d+)$/i);
-  if (build) return `${build[1] ? "测试版 " : ""}${build[2]}.${build[3]}.${build[4]}-${build[5]}`;
+  if (build) return `${build[1] ? textFromCode("version.testPrefix", {}, "测试版 ") : ""}${build[2]}.${build[3]}.${build[4]}-${build[5]}`;
   const dirty = raw.match(/^([0-9a-f]{7,40})-dirty$/i);
-  return dirty ? `开发版 ${dirty[1].slice(0, 7)}` : raw;
+  return dirty ? `${textFromCode("version.dev", {}, "开发版")} ${dirty[1].slice(0, 7)}` : raw;
 };
 
 // null（new Date(null) 是 1970 年）和 Go 零值时间都表示「尚未」。
@@ -48,24 +50,18 @@ export const fmtCap = (b) => {
 };
 
 // 任务名用界面上按钮的说法而非内部动作名，否则操作者对不上自己点的是哪件事。
-export const TASK_LABELS = {
-  import_image: "镜像导入", export_image: "镜像导出", create_blank_image: "新建数据盘", create_config: "创建配置", delete_config: "删除配置",
-  create_reduction: "创建还原点", delete_reduction: "删除还原点",
-  merge_config: "覆盖原镜像", merge_reduction: "合并还原点", copy_image: "另存为新镜像",
-  super_stop: "关机存还原点", publish_data_disk: "发布数据盘",
-  create_pool: "创建存储池", destroy_pool: "销毁存储池", add_disk: "添加存储盘",
-  migrate_disk: "移除磁盘", replace_disk: "替换磁盘", detach_disk: "摘除镜像盘", mirror_upgrade: "升级为镜像",
-  add_special: "添加元数据盘", remove_special: "移除元数据盘", add_spare: "添加热备盘", remove_spare: "移除热备盘",
-  add_read_cache: "添加读缓存", remove_read_cache: "移除读缓存",
-  add_write_cache: "添加写缓存", remove_write_cache: "移除写缓存",
-  flush_cache: "刷新写缓存", backup_dataset: "数据备份", image_health_check: "镜像体检",
-  winpe_extract: "提取恢复环境", pe_probe: "适配环境自检", install_image: "ISO 创建镜像",
-  model_adapt: "完整适配", identity_capture: "客户机启动准备", identity_layer_rebuild: "更新客户机启动配置",
-};
+// 语言包没有这个动作时退回后端的类型名，避免界面露出键名。
+export function taskLabel(type) {
+  if (!type) return "";
+  return textFromCode(`taskType.${type}`, {}, type);
+}
 
 // redName 返回还原点的显示名：优先用操作者输入的名称，没有显示名的旧记录退回 ASCII 快照名。
 // 机型在某还原点上的记录从哪来：只有开机成功是开过机。
-export const MODEL_RECORD_SOURCES = { observed: "开机成功", adapted: "完整适配", inherited: "沿用上一个还原点" };
+export function modelSource(source) {
+  if (!source) return "";
+  return textFromCode(`modelSource.${source}`, {}, "");
+}
 
 export const redName = (r) => (r && (r.DisplayName || r.Name)) || "";
 // 后端存规范化 MAC（无分隔符、大写，如 525400AABBCC）；显示时插回冒号，比较时去掉。

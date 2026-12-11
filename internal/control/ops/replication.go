@@ -16,6 +16,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/tianwei/diskless/internal/control/errs"
 	"github.com/tianwei/diskless/internal/domain"
 	"github.com/tianwei/diskless/internal/ha"
 	"github.com/tianwei/diskless/internal/storage"
@@ -133,7 +134,7 @@ func (r *Replicator) acquirePull(ctx context.Context) (func(), error) {
 	case r.pulling <- struct{}{}:
 		return func() { <-r.pulling }, nil
 	case <-ctx.Done():
-		return nil, fmt.Errorf("另一次目录拉取还没结束：%w", ctx.Err())
+		return nil, errs.Tag(fmt.Errorf("另一次目录拉取还没结束：%w", ctx.Err()), "apiErr.1b393c23ea", map[string]string{"a0": fmt.Sprintf("%s", ctx.Err())})
 	}
 }
 
@@ -157,7 +158,7 @@ func (r *Replicator) inventory(ctx context.Context) (ha.ReplicationInventory, er
 	defer cancel()
 	inv, err := r.Peer.Inventory(ictx)
 	if err != nil && ictx.Err() != nil && ctx.Err() == nil {
-		return inv, fmt.Errorf("对端 %s 在 %s 内没有回应目录清单：%w", r.PeerURL, timeout, err)
+		return inv, errs.Tag(fmt.Errorf("对端 %s 在 %s 内没有回应目录清单：%w", r.PeerURL, timeout, err), "apiErr.bb51f4e5ad", map[string]string{"a0": fmt.Sprintf("%s", r.PeerURL), "a1": fmt.Sprintf("%s", timeout), "a2": fmt.Sprintf("%s", err)})
 	}
 	return inv, err
 }
@@ -403,10 +404,7 @@ func (r *Replicator) pull(ctx context.Context) error {
 	// 本机也没有的那些不用拦：跟随删不掉本机任何一份，拦下只会让集群一直没有备份副本
 	// （常见于写入者没追平就接任：最后一轮里刚被替换的配置两边都没收到）。
 	if held := heldLocally(peerInv.Incomplete, local, r.Root); len(held) > 0 {
-		return fmt.Errorf("对端 %s 的目录与它自己的数据库对不上（库里还记着 %s，池里已经没有），"+
-			"跟随它会把这些数据集从本机一并删掉：本轮不复制。"+
-			"请先在对端处理这处不一致（这些是已经没有数据的残留记录，到「镜像管理」里删掉即可），"+
-			"或把目录完整的那台切换为主机", r.PeerURL, strings.Join(held, "、"))
+		return errs.Tag(fmt.Errorf("对端 %s 的目录与它自己的数据库对不上（库里还记着 %s，池里已经没有），"+"跟随它会把这些数据集从本机一并删掉：本轮不复制。"+"请先在对端处理这处不一致（这些是已经没有数据的残留记录，到「镜像管理」里删掉即可），"+"或把目录完整的那台切换为主机", r.PeerURL, strings.Join(held, "、")), "apiErr.77549099ef", map[string]string{"a0": fmt.Sprintf("%s", r.PeerURL), "a1": fmt.Sprintf("%s", strings.Join(held, "、"))})
 	} else if len(peerInv.Incomplete) > 0 {
 		r.logf("following a writer whose database lists datasets nobody holds; this node has none of them either",
 			"missing", strings.Join(peerInv.Incomplete, "、"))
@@ -414,11 +412,7 @@ func (r *Replicator) pull(ctx context.Context) error {
 	// 空对端永不覆盖非空副本：刚装好就抢到 VRRP 的空节点会让一次 recv -F 删光全部数据。
 	// 对端变空也可能是合法删光了镜像，这里分不清，所以报错里两种都说；主机再导入镜像后下一轮自愈。
 	if catalogueEmpty(peerInv.Entries, peerInv.Root) && !catalogueEmpty(local.Entries, r.Root) {
-		return fmt.Errorf("对端 %s 的目录是空的，而本机存有镜像与配置：拒绝用空目录覆盖本机数据。"+
-			"两种可能：其一，主机上的镜像刚被全部删除——这是正常的，等主机上再导入"+
-			"任何一个镜像，本机会自动跟上并清掉本地残留，无需处理；其二，新装的空节点"+
-			"抢到了主机身份——查一下主机那台有没有镜像，若确实是空节点抢主，"+
-			"在正确的主机上执行计划切换后再让本机复制", r.PeerURL)
+		return errs.Tag(fmt.Errorf("对端 %s 的目录是空的，而本机存有镜像与配置：拒绝用空目录覆盖本机数据。"+"两种可能：其一，主机上的镜像刚被全部删除——这是正常的，等主机上再导入"+"任何一个镜像，本机会自动跟上并清掉本地残留，无需处理；其二，新装的空节点"+"抢到了主机身份——查一下主机那台有没有镜像，若确实是空节点抢主，"+"在正确的主机上执行计划切换后再让本机复制", r.PeerURL), "apiErr.5ae78387f7", map[string]string{"a0": fmt.Sprintf("%s", r.PeerURL)})
 	}
 	if r.dropStaleRecvTemps(ctx, peerInv, local) {
 		if local, err = r.ZFS.ListGUIDs(ctx, r.Root); err != nil {
@@ -478,11 +472,7 @@ func (r *Replicator) pull(ctx context.Context) error {
 			if err != nil {
 				return err
 			}
-			divergence = fmt.Errorf(
-				"两侧谱系已分叉：本机在失联期间自己当过写入者（有 %d 个对端没有的快照，例如 %s）。"+
-					"本机那份已改名保留为 %s，复制已从对端重建。"+
-					"请确认里面有没有要保留的改动，确认完再删除它以释放空间",
-				len(own), own[0], aside)
+			divergence = errs.Tag(fmt.Errorf("两侧谱系已分叉：本机在失联期间自己当过写入者（有 %d 个对端没有的快照，例如 %s）。"+"本机那份已改名保留为 %s，复制已从对端重建。"+"请确认里面有没有要保留的改动，确认完再删除它以释放空间", len(own), own[0], aside), "apiErr.a1cbd30537", map[string]string{"a0": fmt.Sprintf("%d", len(own)), "a1": fmt.Sprintf("%s", own[0]), "a2": fmt.Sprintf("%s", aside)})
 		} else {
 			r.logf("no snapshot in common with the peer; rebuilding the copy from scratch", "target", target)
 			if err := r.rebuildWhole(ctx, target); err != nil {
@@ -546,11 +536,7 @@ func (r *Replicator) pull(ctx context.Context) error {
 
 // rollbackDivergence 是「跟随会回滚本机自写内容、已挪开保留」的告警。
 func rollbackDivergence(own []string, aside string) error {
-	return fmt.Errorf(
-		"本机有 %d 个对端没有的还原点或镜像快照（例如 %s），跟随对端的增量会把它们回滚掉。"+
-			"本机那份已改名保留为 %s，复制已从对端重建。"+
-			"请确认里面有没有要保留的内容，确认完再删除它以释放空间",
-		len(own), own[0], aside)
+	return errs.Tag(fmt.Errorf("本机有 %d 个对端没有的还原点或镜像快照（例如 %s），跟随对端的增量会把它们回滚掉。"+"本机那份已改名保留为 %s，复制已从对端重建。"+"请确认里面有没有要保留的内容，确认完再删除它以释放空间", len(own), own[0], aside), "apiErr.1f689b434a", map[string]string{"a0": fmt.Sprintf("%d", len(own)), "a1": fmt.Sprintf("%s", own[0]), "a2": fmt.Sprintf("%s", aside)})
 }
 
 // rebuildAfterCatchUp 在追平失败后整体重建，返回要挂出的分叉告警。追平因本机自写的还原点被拒时
@@ -618,13 +604,13 @@ func (r *Replicator) destroyOrHold(ctx context.Context, dataset string) (string,
 	}
 	for _, d := range deps {
 		if d == r.Root || strings.HasPrefix(d, r.Root+"/") {
-			return "", fmt.Errorf("%w（依赖它的 %s 还在目录里）", err, d)
+			return "", errs.Tag(fmt.Errorf("%w（依赖它的 %s 还在目录里）", err, d), "apiErr.15ae69fbb2", map[string]string{"a0": fmt.Sprintf("%s", err), "a1": fmt.Sprintf("%s", d)})
 		}
 	}
 	r.heldSeq++
 	held := fmt.Sprintf("%s-held-%d", r.Root, r.Now().UTC().UnixNano()+r.heldSeq)
 	if rerr := r.ZFS.Rename(ctx, dataset, held); rerr != nil {
-		return "", fmt.Errorf("%w；挪到目录外也失败: %v", err, rerr)
+		return "", errs.Tag(fmt.Errorf("%w；挪到目录外也失败: %v", err, rerr), "apiErr.6026f9231e", map[string]string{"a0": fmt.Sprintf("%s", err), "a1": fmt.Sprintf("%v", rerr)})
 	}
 	_ = r.ZFS.DetachMounts(ctx, held) // 卷没有挂载点；文件系统的显式挂载点不随改名走
 	r.logf("a dataset the writer dropped still backs a client disk here; moved it out of the catalogue until the client lets go",
@@ -660,7 +646,7 @@ func (r *Replicator) rebuildWhole(ctx context.Context, target string) error {
 	if inv, err := r.ZFS.ListGUIDs(ctx, r.Root); err == nil && catalogueEmpty(inv.Entries, r.Root) {
 		if len(inv.Entries) > 0 {
 			if drop := r.ZFS.Destroy(ctx, r.Root); drop != nil {
-				return fmt.Errorf("清空本机的空目录以便重收失败: %w", drop)
+				return errs.Tag(fmt.Errorf("清空本机的空目录以便重收失败: %w", drop), "apiErr.803b9f4551", map[string]string{"a0": fmt.Sprintf("%s", drop)})
 			}
 		}
 		return r.receiveRound(ctx, "", target)
@@ -697,7 +683,7 @@ func (r *Replicator) pruneAsideCopies(ctx context.Context, keep int) {
 func (r *Replicator) dropAside(ctx context.Context, aside string) error {
 	suffix, ok := strings.CutPrefix(aside, r.Root+"-rebuilding-")
 	if !ok || suffix == "" || strings.Trim(suffix, "0123456789") != "" {
-		return fmt.Errorf("拒绝清理非重建残留目录：%s", aside)
+		return errs.Tag(fmt.Errorf("拒绝清理非重建残留目录：%s", aside), "apiErr.92628ac5e0", map[string]string{"a0": fmt.Sprintf("%s", aside)})
 	}
 	unlock, err := storage.HoldAsideCopies(ctx)
 	if err != nil {
@@ -732,7 +718,7 @@ func (r *Replicator) dropAside(ctx context.Context, aside string) error {
 			continue
 		}
 		if !storage.SystemSnapshot(snap) && !present[e.GUID] {
-			return fmt.Errorf("请先核对旧副本 %s 中独有的还原点 %s，再明确删除对应镜像；自动回收已保留该副本", aside, e.Name)
+			return errs.Tag(fmt.Errorf("请先核对旧副本 %s 中独有的还原点 %s，再明确删除对应镜像；自动回收已保留该副本", aside, e.Name), "apiErr.c6a6fb788d", map[string]string{"a0": fmt.Sprintf("%s", aside), "a1": fmt.Sprintf("%s", e.Name)})
 		}
 		if present[e.GUID] {
 			prev, ok := shared[ds]
@@ -752,7 +738,7 @@ func (r *Replicator) dropAside(ctx context.Context, aside string) error {
 		}
 		base, ok := shared[e.Name]
 		if !ok {
-			return fmt.Errorf("请先核对旧副本业务卷 %s：没有可证明与当前目录相同的共享快照，自动回收已保留", e.Name)
+			return errs.Tag(fmt.Errorf("请先核对旧副本业务卷 %s：没有可证明与当前目录相同的共享快照，自动回收已保留", e.Name), "apiErr.e21c408997", map[string]string{"a0": fmt.Sprintf("%s", e.Name)})
 		}
 		_, snap, _ := strings.Cut(base.Name, "@")
 		written, err := r.ZFS.WrittenSince(ctx, e.Name, snap)
@@ -760,7 +746,7 @@ func (r *Replicator) dropAside(ctx context.Context, aside string) error {
 			return err
 		}
 		if written != 0 {
-			return fmt.Errorf("请先核对旧副本业务卷 %s：相对共享快照 %s 还有独有写入，自动回收已保留", e.Name, base.Name)
+			return errs.Tag(fmt.Errorf("请先核对旧副本业务卷 %s：相对共享快照 %s 还有独有写入，自动回收已保留", e.Name, base.Name), "apiErr.e747ad7af4", map[string]string{"a0": fmt.Sprintf("%s", e.Name), "a1": fmt.Sprintf("%s", base.Name)})
 		}
 	}
 	if err := r.releaseIdentityLayers(ctx, []string{aside}); err != nil {
@@ -816,14 +802,12 @@ func (r *Replicator) rebuildPreserving(ctx context.Context, target string) error
 		// 残片不能用，而本机随时可能被提升，所以删掉残片、放回完整副本，代价是放弃这次的续传令牌。
 		if inv, lerr := r.ZFS.ListGUIDs(ctx, r.Root); lerr == nil && len(inv.Entries) > 0 {
 			if drop := r.ZFS.Destroy(ctx, r.Root); drop != nil {
-				return fmt.Errorf("重建失败，且收到一半的残片挡住了原名：本机目录暂存于 %s，"+
-					"请人工删除 %s 后把它改回原名（原因：%w）", aside, r.Root, err)
+				return errs.Tag(fmt.Errorf("重建失败，且收到一半的残片挡住了原名：本机目录暂存于 %s，"+"请人工删除 %s 后把它改回原名（原因：%w）", aside, r.Root, err), "apiErr.579f4c5b70", map[string]string{"a0": fmt.Sprintf("%s", aside), "a1": fmt.Sprintf("%s", r.Root), "a2": fmt.Sprintf("%s", err)})
 			}
 		}
 		if back := r.ZFS.Rename(ctx, aside, r.Root); back != nil {
 			// 改不回去，这份就此孤立；旧的由 pull 回收。
-			return fmt.Errorf("重建失败且未能改回原名：本机目录暂存于 %s，请人工确认后改回 %s（原因：%w）",
-				aside, r.Root, err)
+			return errs.Tag(fmt.Errorf("重建失败且未能改回原名：本机目录暂存于 %s，请人工确认后改回 %s（原因：%w）", aside, r.Root, err), "apiErr.23d8f466ac", map[string]string{"a0": fmt.Sprintf("%s", aside), "a1": fmt.Sprintf("%s", r.Root), "a2": fmt.Sprintf("%s", err)})
 		}
 		return err
 	}

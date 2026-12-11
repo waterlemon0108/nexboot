@@ -134,3 +134,36 @@ func TestGroupServiceEnforcesClientNetwork(t *testing.T) {
 		t.Fatalf("gateway = server must be allowed: %v", err)
 	}
 }
+
+func TestGroupOutsideClientNetworkAndAddressUserItemsExposeCodes(t *testing.T) {
+	outside := GroupOutsideClientNetwork{
+		Group:   groupWith("192.168.1.10", 20, "192.168.1.1"),
+		Network: testClientNetwork(false),
+		Suggest: &SuggestedRange{StartIP: "192.168.50.10", ClientMax: 20},
+	}
+	code, args := errs.Code(outside)
+	if code != "groupErr.outsideClientNetSuggest" || args["group"] != "一班" || args["suggestFrom"] != "192.168.50.10" || !strings.Contains(args["nets_items"], "192.168.50.1/24") {
+		t.Fatalf("outside suggest code=%q args=%+v", code, args)
+	}
+	outside.Suggest = nil
+	code, args = errs.Code(outside)
+	if code != "groupErr.outsideClientNet" || args["suggestFrom"] != "" {
+		t.Fatalf("outside plain code=%q args=%+v", code, args)
+	}
+
+	ctx := context.Background()
+	st := newImageTestStore(t)
+	seedGroupTriple(t, ctx, st, "img-1", "cfg-1", "red-1")
+	g := validGroupRequest("VIP组")
+	created, err := newGroupService(st).Create(ctx, g)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := st.Terminals().Create(ctx, domain.Terminal{ID: "t-1", Name: "PC01", MAC: "001122334455", IP: "192.168.1.12", GroupID: created.ID, State: domain.TerminalStateOffline}); err != nil {
+		t.Fatal(err)
+	}
+	texts, itemsJSON := AddressUserItems(ctx, st, "192.168.1.12")
+	if len(texts) != 2 || !strings.Contains(itemsJSON, "errPhrase.groupRange") || !strings.Contains(itemsJSON, "errPhrase.clientNamed") {
+		t.Fatalf("AddressUserItems texts=%v itemsJSON=%s", texts, itemsJSON)
+	}
+}

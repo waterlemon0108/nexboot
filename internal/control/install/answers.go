@@ -8,6 +8,7 @@ import (
 	"regexp"
 	"strings"
 
+	"github.com/tianwei/diskless/internal/control/errs"
 	"github.com/tianwei/diskless/internal/domain"
 )
 
@@ -60,13 +61,13 @@ try {
       Set-ItemProperty $winlogon -Name AutoAdminLogon -Value '0'
       Remove-ItemProperty $winlogon -Name DefaultUserName -ErrorAction SilentlyContinue
     }
-    $body = @{attempt=$boot.attempt; phase='installed'; message='Windows 初始化完成，等待关机保存镜像'} | ConvertTo-Json -Compress
+    $body = @{attempt=$boot.attempt; phase='installed'; message='Windows 初始化完成，等待关机保存镜像'; message_code='install.report.windowsFirstBoot'} | ConvertTo-Json -Compress
     Invoke-RestMethod -Method Post -Uri ($base + 'report') -Body $body -ContentType 'application/json; charset=utf-8' -TimeoutSec 30 | Out-Null
     Remove-Item "$env:windir\Panther\unattend.xml" -Force -ErrorAction SilentlyContinue
     shutdown.exe /s /t 15 /c "NexBoot: installation complete; saving image"
     break
   } elseif ($boot.phase -eq 'verifying' -and $boot.boot_id) {
-    $body = @{attempt=$boot.attempt; phase='verified'; boot_id=$boot.boot_id; message='Windows 普通无盘启动回报成功'} | ConvertTo-Json -Compress
+    $body = @{attempt=$boot.attempt; phase='verified'; boot_id=$boot.boot_id; message='Windows 普通无盘启动回报成功'; message_code='install.report.windowsVerified'} | ConvertTo-Json -Compress
     Invoke-RestMethod -Method Post -Uri ($base + 'report') -Body $body -ContentType 'application/json; charset=utf-8' -TimeoutSec 30 | Out-Null
     schtasks.exe /Delete /TN NexBootISO /F | Out-Null
     break
@@ -92,7 +93,7 @@ const installDiskPlaceholder = "__NEXBOOT_INSTALL_DISK__"
 
 func UbuntuAutoinstall(s domain.InstallSession, base, passwordHash string) ([]byte, error) {
 	if !strings.HasPrefix(passwordHash, "$6$") {
-		return nil, fmt.Errorf("Ubuntu 安装账户密码摘要无效")
+		return nil, errs.Tag(fmt.Errorf("Ubuntu 安装账户密码摘要无效"), "apiErr.a4e4c99f75", nil)
 	}
 	config := []any{
 		map[string]any{"id": "nd-system", "type": "disk", "path": installDiskPlaceholder, "ptable": "gpt", "wipe": "superblock", "grub_device": true},
@@ -124,7 +125,7 @@ func UbuntuAutoinstall(s domain.InstallSession, base, passwordHash string) ([]by
 		"storage":        map[string]any{"config": config, "grub": map[string]bool{"update_nvram": false, "reorder_uefi": false}},
 		"early-commands": []any{[]string{"sh", "-c", "python3 -c \"import urllib.request; urllib.request.urlretrieve('" + base + "early.sh','/tmp/nd-early.sh')\" && sh /tmp/nd-early.sh"}},
 		"late-commands":  []any{[]string{"sh", "-c", "curl -fsS --retry 3 '" + base + "finish.sh' -o /tmp/nd-finish.sh && sh /tmp/nd-finish.sh"}},
-		"error-commands": []any{[]string{"sh", "-c", fmt.Sprintf("curl -fsS --max-time 30 -X POST -H 'Content-Type: application/json' --data '{\"attempt\":%d,\"phase\":\"failed\",\"message\":\"Ubuntu 安装失败，请查看安装日志\"}' '%sreport'; curl -fsS --max-time 60 --data-binary @/var/log/installer/subiquity-server-debug.log '%slog/subiquity.log'", s.Attempt, base, base)}},
+		"error-commands": []any{[]string{"sh", "-c", fmt.Sprintf("curl -fsS --max-time 30 -X POST -H 'Content-Type: application/json' --data '{\"attempt\":%d,\"phase\":\"failed\",\"message\":\"Ubuntu 安装失败，请查看安装日志\",\"message_code\":\"install.report.ubuntuFailed\"}' '%sreport'; curl -fsS --max-time 60 --data-binary @/var/log/installer/subiquity-server-debug.log '%slog/subiquity.log'", s.Attempt, base, base)}},
 		"shutdown":       "reboot",
 	}
 	auto["source"] = map[string]any{"search_drivers": false}

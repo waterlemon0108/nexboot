@@ -74,9 +74,13 @@ func detectPartitionStyle(ctx context.Context, r runner, dev string) string {
 	}
 }
 
+func noted(name string, level domain.HealthLevel, detail, code string) storage.InspectItem {
+	return storage.InspectItem{Name: name, Level: level, Detail: detail, DetailCode: code}
+}
+
 func partitionStyleItem(style string) storage.InspectItem {
 	if style == "" {
-		return storage.InspectItem{Name: "partition_style", Level: domain.HealthUnknown, Detail: "无法识别分区表类型"}
+		return noted("partition_style", domain.HealthUnknown, "无法识别分区表类型", "health.item.partition.unknown")
 	}
 	return storage.InspectItem{Name: "partition_style", Level: domain.HealthOK, Detail: strings.ToUpper(style)}
 }
@@ -132,14 +136,14 @@ func detectBootModes(style string, partTypes []string, mounts []mountedFS) []str
 }
 
 func bootModeItem(modes []string) storage.InspectItem {
-	detail := "仅支持 BIOS 引导"
+	detail, code := "仅支持 BIOS 引导", "health.item.boot.bios"
 	switch {
 	case len(modes) == 2:
-		detail = "支持 BIOS 和 UEFI 引导"
+		detail, code = "支持 BIOS 和 UEFI 引导", "health.item.boot.both"
 	case modes[0] == domain.BootModeUEFI:
-		detail = "仅支持 UEFI 引导"
+		detail, code = "仅支持 UEFI 引导", "health.item.boot.uefi"
 	}
-	return storage.InspectItem{Name: "boot_mode", Level: domain.HealthOK, Detail: detail}
+	return noted("boot_mode", domain.HealthOK, detail, code)
 }
 
 // inspectMounts 对已挂载的根目录做纯文件树检查，与挂载解耦以便用假目录树单测。
@@ -168,21 +172,21 @@ func inspectWindows(mounts []mountedFS) ([]storage.InspectItem, []string) {
 		}
 	}
 	if winRoot == "" {
-		items = append(items, storage.InspectItem{Name: "windows_partition", Level: domain.HealthBlock, Detail: `未找到包含 \Windows\System32 的系统分区`})
+		items = append(items, noted("windows_partition", domain.HealthBlock, `未找到包含 \Windows\System32 的系统分区`, "health.item.windows_partition.missing"))
 	} else {
-		items = append(items, storage.InspectItem{Name: "windows_partition", Level: domain.HealthOK, Detail: "找到 Windows 系统分区"})
+		items = append(items, noted("windows_partition", domain.HealthOK, "找到 Windows 系统分区", "health.item.windows_partition.ok"))
 	}
 
 	if winRoot == "" {
 		items = append(items,
-			storage.InspectItem{Name: "msiscsi", Level: domain.HealthBlock, Detail: "无法检查：系统分区缺失"},
-			storage.InspectItem{Name: "driverstore_nic", Level: domain.HealthUnknown, Detail: "无法检查：系统分区缺失"},
+			noted("msiscsi", domain.HealthBlock, "无法检查：系统分区缺失", "health.item.need_partition"),
+			noted("driverstore_nic", domain.HealthUnknown, "无法检查：系统分区缺失", "health.item.need_partition"),
 		)
 	} else {
 		if _, ok := lookupPath(winRoot, "Windows/System32/drivers/msiscsi.sys"); ok {
-			items = append(items, storage.InspectItem{Name: "msiscsi", Level: domain.HealthOK, Detail: "msiscsi.sys 存在（iSCSI 启动栈可用）"})
+			items = append(items, noted("msiscsi", domain.HealthOK, "msiscsi.sys 存在（iSCSI 启动栈可用）", "health.item.msiscsi.ok"))
 		} else {
-			items = append(items, storage.InspectItem{Name: "msiscsi", Level: domain.HealthBlock, Detail: `\Windows\System32\drivers\msiscsi.sys 缺失，网络启动必蓝屏`})
+			items = append(items, noted("msiscsi", domain.HealthBlock, `\Windows\System32\drivers\msiscsi.sys 缺失，网络启动必蓝屏`, "health.item.msiscsi.missing"))
 		}
 		item, ids := inspectDriverStore(winRoot)
 		items = append(items, item)
@@ -201,19 +205,19 @@ func inspectWindows(mounts []mountedFS) ([]storage.InspectItem, []string) {
 		}
 	}
 	if bcdFound {
-		items = append(items, storage.InspectItem{Name: "bcd", Level: domain.HealthOK, Detail: "BCD 启动配置存在"})
+		items = append(items, noted("bcd", domain.HealthOK, "BCD 启动配置存在", "health.item.bcd.ok"))
 	} else {
-		items = append(items, storage.InspectItem{Name: "bcd", Level: domain.HealthWarn, Detail: "未找到 BCD（\\Boot\\BCD 或 EFI 分区），可能由 iPXE 直接引导，建议试启动验证"})
+		items = append(items, noted("bcd", domain.HealthWarn, "未找到 BCD（\\Boot\\BCD 或 EFI 分区），可能由 iPXE 直接引导，建议试启动验证", "health.item.bcd.missing"))
 	}
 
-	items = append(items, storage.InspectItem{Name: "boot_registry", Level: domain.HealthUnknown, Detail: "启动关键注册状态无法离线深检，请通过试启动确认"})
+	items = append(items, noted("boot_registry", domain.HealthUnknown, "启动关键注册状态无法离线深检，请通过试启动确认", "health.item.boot_registry"))
 	return items, nicIDs
 }
 
 func inspectDriverStore(winRoot string) (storage.InspectItem, []string) {
 	repo, ok := lookupPath(winRoot, "Windows/System32/DriverStore/FileRepository")
 	if !ok {
-		return storage.InspectItem{Name: "driverstore_nic", Level: domain.HealthWarn, Detail: "DriverStore FileRepository 缺失"}, nil
+		return noted("driverstore_nic", domain.HealthWarn, "DriverStore FileRepository 缺失", "health.item.driverstore_nic.missing_repo"), nil
 	}
 	var nicINFs []string
 	hwids := 0
@@ -242,17 +246,20 @@ func inspectDriverStore(winRoot string) (storage.InspectItem, []string) {
 		return nil
 	})
 	if len(nicINFs) == 0 {
-		return storage.InspectItem{Name: "driverstore_nic", Level: domain.HealthWarn, Detail: "DriverStore 未发现网卡驱动 INF，换网卡机型可能无法启动"}, nil
+		return noted("driverstore_nic", domain.HealthWarn, "DriverStore 未发现网卡驱动 INF，换网卡机型可能无法启动", "health.item.driverstore_nic.no_nic"), nil
 	}
 	ids := make([]string, 0, len(pci))
 	for id := range pci {
 		ids = append(ids, id)
 	}
 	sort.Strings(ids)
+	names := strings.Join(nicINFs, ", ")
 	return storage.InspectItem{
-		Name:   "driverstore_nic",
-		Level:  domain.HealthOK,
-		Detail: fmt.Sprintf("网卡驱动 INF %d 个（覆盖 HWID %d 条）: %s", len(nicINFs), hwids, strings.Join(nicINFs, ", ")),
+		Name:       "driverstore_nic",
+		Level:      domain.HealthOK,
+		Detail:     fmt.Sprintf("网卡驱动 INF %d 个（覆盖 HWID %d 条）: %s", len(nicINFs), hwids, names),
+		DetailCode: "health.item.driverstore_nic.ok",
+		DetailArgs: map[string]string{"n": fmt.Sprintf("%d", len(nicINFs)), "hwids": fmt.Sprintf("%d", hwids), "names": names},
 	}, ids
 }
 
@@ -269,11 +276,11 @@ func inspectLinux(mounts []mountedFS) []storage.InspectItem {
 		}
 	}
 	if rootFS == "" {
-		items = append(items, storage.InspectItem{Name: "linux_rootfs", Level: domain.HealthBlock, Detail: "未找到 Linux 根文件系统"})
-		items = append(items, storage.InspectItem{Name: "open_iscsi", Level: domain.HealthBlock, Detail: "无法检查：根文件系统缺失"})
+		items = append(items, noted("linux_rootfs", domain.HealthBlock, "未找到 Linux 根文件系统", "health.item.linux_rootfs.missing"))
+		items = append(items, noted("open_iscsi", domain.HealthBlock, "无法检查：根文件系统缺失", "health.item.need_rootfs"))
 		return items
 	}
-	items = append(items, storage.InspectItem{Name: "linux_rootfs", Level: domain.HealthOK, Detail: "找到 Linux 根文件系统"})
+	items = append(items, noted("linux_rootfs", domain.HealthOK, "找到 Linux 根文件系统", "health.item.linux_rootfs.ok"))
 
 	iscsiFound := false
 	for _, candidate := range []string{
@@ -286,9 +293,9 @@ func inspectLinux(mounts []mountedFS) []storage.InspectItem {
 		}
 	}
 	if iscsiFound {
-		items = append(items, storage.InspectItem{Name: "open_iscsi", Level: domain.HealthOK, Detail: "open-iscsi 已安装（C-8）"})
+		items = append(items, noted("open_iscsi", domain.HealthOK, "open-iscsi 已安装（C-8）", "health.item.open_iscsi.ok"))
 	} else {
-		items = append(items, storage.InspectItem{Name: "open_iscsi", Level: domain.HealthBlock, Detail: "rootfs 未发现 open-iscsi（iscsistart/iscsid），initramfs 无法挂载 iSCSI 根（C-8）"})
+		items = append(items, noted("open_iscsi", domain.HealthBlock, "rootfs 未发现 open-iscsi（iscsistart/iscsid），initramfs 无法挂载 iSCSI 根（C-8）", "health.item.open_iscsi.missing"))
 	}
 	return append(items, iscsiBootItem(rootFS, mounts))
 }
@@ -327,8 +334,9 @@ func iscsiBootItem(rootFS string, mounts []mountedFS) storage.InspectItem {
 		}
 	}
 	if len(configs) == 0 {
-		return storage.InspectItem{Name: "iscsi_boot", Level: domain.HealthWarn,
-			Detail: "请检查镜像的 GRUB 配置：根分区、独立启动分区和 EFI 分区未找到 grub.cfg 或 BLS 启动条目，无法确认 iSCSI 启动参数"}
+		return noted("iscsi_boot", domain.HealthWarn,
+			"请检查镜像的 GRUB 配置：根分区、独立启动分区和 EFI 分区未找到 grub.cfg 或 BLS 启动条目，无法确认 iSCSI 启动参数",
+			"health.item.iscsi_boot.no_config")
 	}
 	for _, cfg := range configs {
 		for _, line := range strings.Split(cfg, "\n") {
@@ -355,16 +363,17 @@ func iscsiBootItem(rootFS string, mounts []mountedFS) storage.InspectItem {
 			for _, candidate := range candidates {
 				params := strings.Fields(candidate)
 				if slices.Contains(params, storage.LinuxKernelParam) {
-					return storage.InspectItem{Name: "iscsi_boot", Level: domain.HealthOK, Detail: "启动条目含 iscsi_auto（initramfs-tools iSCSI 启动参数）"}
+					return noted("iscsi_boot", domain.HealthOK, "启动条目含 iscsi_auto（initramfs-tools iSCSI 启动参数）", "health.item.iscsi_boot.iscsi_auto")
 				}
 				if slices.Contains(params, "rd.iscsi.firmware=1") && slices.Contains(params, "rd.neednet=1") {
-					return storage.InspectItem{Name: "iscsi_boot", Level: domain.HealthOK, Detail: "启动条目含 rd.iscsi.firmware=1 与 rd.neednet=1（dracut iBFT 启动参数）"}
+					return noted("iscsi_boot", domain.HealthOK, "启动条目含 rd.iscsi.firmware=1 与 rd.neednet=1（dracut iBFT 启动参数）", "health.item.iscsi_boot.dracut")
 				}
 			}
 		}
 	}
-	return storage.InspectItem{Name: "iscsi_boot", Level: domain.HealthWarn,
-		Detail: "请检查镜像的 iSCSI 启动配置：Ubuntu 启动条目需要 iscsi_auto；RHEL 系需要 rd.iscsi.firmware=1 与 rd.neednet=1，当前未找到完整参数"}
+	return noted("iscsi_boot", domain.HealthWarn,
+		"请检查镜像的 iSCSI 启动配置：Ubuntu 启动条目需要 iscsi_auto；RHEL 系需要 rd.iscsi.firmware=1 与 rd.neednet=1，当前未找到完整参数",
+		"health.item.iscsi_boot.incomplete")
 }
 
 // lookupPath 不区分大小写地解析以斜杠分隔的相对路径（NTFS 在 Linux 上挂载时大小写不定）。

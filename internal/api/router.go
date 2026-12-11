@@ -231,8 +231,10 @@ type DriverService interface {
 
 // RuntimeConfig.ImportDir 是本机生效的导入目录（存储池上的 imports）；没有存储池时为空，ImportDirError 说明原因。
 type RuntimeConfig struct {
-	ImportDir      string `json:"import_dir"`
-	ImportDirError string `json:"import_dir_error,omitempty"`
+	ImportDir          string            `json:"import_dir"`
+	ImportDirError     string            `json:"import_dir_error,omitempty"`
+	ImportDirErrorCode string            `json:"import_dir_error_code,omitempty"`
+	ImportDirErrorArgs map[string]string `json:"import_dir_error_args,omitempty"`
 }
 
 // LegacyImportService 列出旧导入目录里留下的文件（只读），并按操作者要求逐个移入导入目录。
@@ -443,7 +445,7 @@ func mountPoolRoutes(r chi.Router, prefix string, pools PoolService, wrap func(h
 	post := func(path string, h http.HandlerFunc) { r.Post(prefix+path, wrap(h)) }
 	accepted := status(http.StatusAccepted)
 	r.Post(prefix, wrap(handleIn(pools.Create, accepted)))
-	r.Get(prefix+"/{id}", wrap(handleID(pools.Get, notFound("存储池不存在"))))
+	r.Get(prefix+"/{id}", wrap(handleID(pools.Get, notFound("apiErr.missing.pool", "存储池不存在"))))
 	post("/{id}/disks", handleIDIn(pools.AddDisk, accepted))
 	post("/{id}/disks/remove", handleIDIn(pools.RemoveDisk, accepted))
 	post("/{id}/disks/replace", handleIDIn(pools.ReplaceDisk, accepted))
@@ -468,7 +470,7 @@ func clusterProxyHandler(forward func(ctx context.Context, node, method, suffix,
 		}
 		res, err := forward(r.Context(), chi.URLParam(r, "node"), r.Method, suffix, r.URL.RawQuery, r.Body)
 		if err != nil {
-			http.Error(w, err.Error(), http.StatusBadGateway)
+			writeStatusError(w, err, http.StatusBadGateway)
 			return
 		}
 		if res.ContentType != "" {
@@ -694,7 +696,7 @@ func registerAPIRoutes(r chi.Router, svc Services, tickets *exportTickets) {
 	// 上传独立于镜像服务注册：它只把文件搬到导入目录，之后才轮到导入。
 	if svc.Uploads != nil {
 		r.Post("/api/images/uploads", handleIn(svc.Uploads.Begin, status(http.StatusCreated)))
-		r.Get("/api/images/uploads/{id}", handleID(svc.Uploads.Status, notFound("上传会话不存在")))
+		r.Get("/api/images/uploads/{id}", handleID(svc.Uploads.Status, notFound("apiErr.missing.upload", "上传会话不存在")))
 		r.Patch("/api/images/uploads/{id}", uploadChunkHandler(svc.Uploads))
 		r.Delete("/api/images/uploads/{id}", handleErrID(svc.Uploads.Abort))
 	}
@@ -746,13 +748,11 @@ func registerAPIRoutes(r chi.Router, svc Services, tickets *exportTickets) {
 					MBPS *int `json:"mbps"`
 				}
 				if err := json.NewDecoder(req.Body).Decode(&body); err != nil || body.MBPS == nil {
-					w.WriteHeader(http.StatusBadRequest)
-					_ = json.NewEncoder(w).Encode(map[string]string{"error": "请提供 mbps（0 表示不限速）"})
+					writeLegacyCodedError(w, http.StatusBadRequest, errs.Tag(errors.New("请提供 mbps（0 表示不限速）"), "ha.needMbps", nil))
 					return
 				}
 				if err := svc.HA.SetRate(req.Context(), *body.MBPS); err != nil {
-					w.WriteHeader(http.StatusBadRequest)
-					_ = json.NewEncoder(w).Encode(map[string]string{"error": err.Error()})
+					writeLegacyCodedError(w, http.StatusBadRequest, err)
 					return
 				}
 				w.WriteHeader(http.StatusNoContent)
@@ -764,9 +764,7 @@ func registerAPIRoutes(r chi.Router, svc Services, tickets *exportTickets) {
 					if ha.IsNotActive(err) {
 						status = http.StatusMisdirectedRequest // 421：请求发到了错的机器
 					}
-					w.Header().Set("Content-Type", "application/json")
-					w.WriteHeader(status)
-					_ = json.NewEncoder(w).Encode(map[string]string{"error": err.Error()})
+					writeLegacyCodedError(w, status, err)
 					return
 				}
 				w.WriteHeader(http.StatusAccepted)
@@ -820,46 +818,46 @@ func registerAPIRoutes(r chi.Router, svc Services, tickets *exportTickets) {
 		// 导出到本机目录：盘对盘，不经网络。落点是此刻在服务的那台，结果里带着是哪台。
 		r.Post("/api/images/{id}/export", handleID(func(ctx context.Context, id string) (assets.ExportImageResult, error) {
 			return svc.Images.ExportImageToDir(ctx, assets.ImageExportRequest{ImageID: id})
-		}, status(http.StatusAccepted), notFound("镜像不存在")))
-		r.Get("/api/images/{id}", handleID(svc.Images.GetImage, notFound("镜像不存在")))
+		}, status(http.StatusAccepted), notFound("apiErr.missing.image", "镜像不存在")))
+		r.Get("/api/images/{id}", handleID(svc.Images.GetImage, notFound("apiErr.missing.image", "镜像不存在")))
 		r.Post("/api/images/import", handleIn(svc.Images.ImportImage, status(http.StatusAccepted)))
 		r.Post("/api/images/blank", handleIn(svc.Images.CreateBlankImage, status(http.StatusAccepted)))
-		r.Patch("/api/images/{id}", handleIDIn(svc.Images.SetPurpose, notFound("镜像不存在")))
-		r.Delete("/api/images/{id}", handleErrID(svc.Images.DeleteImage, notFound("镜像不存在")))
+		r.Patch("/api/images/{id}", handleIDIn(svc.Images.SetPurpose, notFound("apiErr.missing.image", "镜像不存在")))
+		r.Delete("/api/images/{id}", handleErrID(svc.Images.DeleteImage, notFound("apiErr.missing.image", "镜像不存在")))
 		r.Post("/api/images/{id}/export-ticket", exportTicketHandler(svc.Images, tickets))
 		r.Post("/api/reductions/{id}/export-ticket", reductionExportTicketHandler(svc.Images, tickets))
-		r.Post("/api/reductions/{id}/export", handleID(svc.Images.ExportReductionToDir, status(http.StatusAccepted), notFound("还原点不存在")))
-		r.Post("/api/reductions/{id}/save-as-image", handleIDIn(svc.Images.SaveReductionAsImage, status(http.StatusAccepted), notFound("还原点不存在")))
-		r.Post("/api/images/{id}/health-check", handleID(svc.Images.RunHealthCheck, status(http.StatusAccepted), notFound("镜像不存在")))
-		r.Get("/api/images/{id}/health", handleID(svc.Images.GetHealth, notFound("体检报告不存在")))
+		r.Post("/api/reductions/{id}/export", handleID(svc.Images.ExportReductionToDir, status(http.StatusAccepted), notFound("apiErr.missing.point", "还原点不存在")))
+		r.Post("/api/reductions/{id}/save-as-image", handleIDIn(svc.Images.SaveReductionAsImage, status(http.StatusAccepted), notFound("apiErr.missing.point", "还原点不存在")))
+		r.Post("/api/images/{id}/health-check", handleID(svc.Images.RunHealthCheck, status(http.StatusAccepted), notFound("apiErr.missing.image", "镜像不存在")))
+		r.Get("/api/images/{id}/health", handleID(svc.Images.GetHealth, notFound("apiErr.missing.health", "体检报告不存在")))
 	}
 	if svc.Configs != nil {
-		r.Get("/api/images/{id}/configs", handleID(svc.Configs.List, notFound("镜像不存在")))
-		r.Post("/api/images/{id}/configs", handleIDIn(svc.Configs.CreateFromImage, status(http.StatusAccepted), notFound("镜像不存在")))
-		r.Post("/api/configs/{id}/fork", handleIDIn(svc.Configs.CreateFromConfig, status(http.StatusAccepted), notFound("源配置不存在")))
-		r.Post("/api/configs/{id}/merge", handleID(svc.Configs.Merge, status(http.StatusAccepted), notFound("配置不存在")))
-		r.Post("/api/reductions/{id}/overwrite-image", handleID(svc.Configs.OverwriteImage, status(http.StatusAccepted), notFound("还原点不存在")))
-		r.Delete("/api/configs/{id}", handleID(svc.Configs.Delete, status(http.StatusAccepted), notFound("配置不存在")))
+		r.Get("/api/images/{id}/configs", handleID(svc.Configs.List, notFound("apiErr.missing.image", "镜像不存在")))
+		r.Post("/api/images/{id}/configs", handleIDIn(svc.Configs.CreateFromImage, status(http.StatusAccepted), notFound("apiErr.missing.image", "镜像不存在")))
+		r.Post("/api/configs/{id}/fork", handleIDIn(svc.Configs.CreateFromConfig, status(http.StatusAccepted), notFound("apiErr.missing.sourceConfig", "源配置不存在")))
+		r.Post("/api/configs/{id}/merge", handleID(svc.Configs.Merge, status(http.StatusAccepted), notFound("apiErr.missing.config", "配置不存在")))
+		r.Post("/api/reductions/{id}/overwrite-image", handleID(svc.Configs.OverwriteImage, status(http.StatusAccepted), notFound("apiErr.missing.point", "还原点不存在")))
+		r.Delete("/api/configs/{id}", handleID(svc.Configs.Delete, status(http.StatusAccepted), notFound("apiErr.missing.config", "配置不存在")))
 	}
 	if svc.Reductions != nil {
-		r.Get("/api/configs/{id}/reductions", handleID(svc.Reductions.List, notFound("配置不存在")))
-		r.Post("/api/configs/{id}/reductions", handleIDIn(svc.Reductions.Create, status(http.StatusAccepted), notFound("配置不存在")))
-		r.Post("/api/configs/{id}/reductions/merge", handleIDIn(svc.Reductions.Merge, status(http.StatusAccepted), notFound("还原点不存在")))
-		r.Delete("/api/reductions/{id}", handleID(svc.Reductions.Delete, status(http.StatusAccepted), notFound("还原点不存在")))
-		r.Post("/api/reductions/{id}/apply", handleID(svc.Reductions.SetCurrent, notFound("还原点不存在")))
+		r.Get("/api/configs/{id}/reductions", handleID(svc.Reductions.List, notFound("apiErr.missing.config", "配置不存在")))
+		r.Post("/api/configs/{id}/reductions", handleIDIn(svc.Reductions.Create, status(http.StatusAccepted), notFound("apiErr.missing.config", "配置不存在")))
+		r.Post("/api/configs/{id}/reductions/merge", handleIDIn(svc.Reductions.Merge, status(http.StatusAccepted), notFound("apiErr.missing.point", "还原点不存在")))
+		r.Delete("/api/reductions/{id}", handleID(svc.Reductions.Delete, status(http.StatusAccepted), notFound("apiErr.missing.point", "还原点不存在")))
+		r.Post("/api/reductions/{id}/apply", handleID(svc.Reductions.SetCurrent, notFound("apiErr.missing.point", "还原点不存在")))
 	}
 	if svc.Groups != nil {
 		r.Get("/api/groups", handle(svc.Groups.List))
 		r.Post("/api/groups", handleIn(svc.Groups.Create, status(http.StatusCreated)))
-		r.Get("/api/groups/default", handle(svc.Groups.GetDefault, notFound("默认分组不存在")))
-		r.Get("/api/groups/{id}", handleID(svc.Groups.Get, notFound("分组不存在")))
+		r.Get("/api/groups/default", handle(svc.Groups.GetDefault, notFound("apiErr.missing.defaultGroup", "默认分组不存在")))
+		r.Get("/api/groups/{id}", handleID(svc.Groups.Get, notFound("apiErr.missing.group", "分组不存在")))
 		r.Put("/api/groups/{id}", handleIDIn(svc.Groups.Update))
-		r.Post("/api/groups/{id}/network-preview", handleIDIn(svc.Groups.PreviewNetwork, notFound("分组不存在")))
+		r.Post("/api/groups/{id}/network-preview", handleIDIn(svc.Groups.PreviewNetwork, notFound("apiErr.missing.group", "分组不存在")))
 		r.Delete("/api/groups/{id}", handleErrID(svc.Groups.Delete))
 		r.Post("/api/groups/{id}/default", handleID(svc.Groups.SetDefault))
 	}
 	if svc.GroupDisks != nil {
-		r.Get("/api/groups/{id}/disks", handleID(svc.GroupDisks.List, notFound("分组不存在")))
+		r.Get("/api/groups/{id}/disks", handleID(svc.GroupDisks.List, notFound("apiErr.missing.group", "分组不存在")))
 		r.Post("/api/groups/{id}/disks", handleIDIn(svc.GroupDisks.Create, status(http.StatusCreated)))
 		r.Delete("/api/group-disks/{id}", handleErrID(svc.GroupDisks.Delete))
 	}
@@ -877,7 +875,7 @@ func registerAPIRoutes(r chi.Router, svc Services, tickets *exportTickets) {
 		// 数据盘在线发布：机器不关，只有这块盘脱机几秒。系统盘没有这条路。
 		r.Post("/api/terminals/{id}/super/publish", handleIDIn(svc.Terminals.PublishDataDisk, status(http.StatusAccepted)))
 		r.Get("/api/terminals/{id}/super/disks", handleID(svc.Terminals.SuperDisks))
-		r.Get("/api/terminals/{id}", handleID(svc.Terminals.Get, notFound("终端不存在")))
+		r.Get("/api/terminals/{id}", handleID(svc.Terminals.Get, notFound("apiErr.missing.terminal", "终端不存在")))
 		r.Put("/api/terminals/{id}", handleIDIn(svc.Terminals.Update))
 		r.Delete("/api/terminals/{id}", handleErrID(svc.Terminals.Delete))
 	}
@@ -921,7 +919,7 @@ func registerAPIRoutes(r chi.Router, svc Services, tickets *exportTickets) {
 	if svc.Tasks != nil {
 		r.Get("/api/tasks", activeTasksHandler(svc.Tasks))
 		r.Get("/api/tasks/history", tasksHistoryHandler(svc.Tasks))
-		r.Get("/api/tasks/{id}", handleID(svc.Tasks.GetTask, notFound("任务不存在")))
+		r.Get("/api/tasks/{id}", handleID(svc.Tasks.GetTask, notFound("apiErr.missing.task", "任务不存在")))
 	}
 	if svc.Identity != nil {
 		r.Get("/api/terminals/{id}/identity", handleID(svc.Identity.Get))
@@ -948,9 +946,9 @@ func registerAPIRoutes(r chi.Router, svc Services, tickets *exportTickets) {
 		}
 		r.Get("/api/models", handle(svc.Models.List))
 		r.Get("/api/models/failing", handle(svc.Models.FailingByGroup))
-		r.Get("/api/models/{id}", handleID(svc.Models.Get, notFound("机型不存在")))
+		r.Get("/api/models/{id}", handleID(svc.Models.Get, notFound("apiErr.missing.model", "机型不存在")))
 		r.Put("/api/models/{id}", handleErrIDIn(svc.Models.Rename))
-		r.Get("/api/terminals/{id}/model", handleID(svc.Models.ForTerminalID, notFound("终端不存在")))
+		r.Get("/api/terminals/{id}/model", handleID(svc.Models.ForTerminalID, notFound("apiErr.missing.terminal", "终端不存在")))
 	}
 	if svc.WinPE != nil {
 		r.Get("/api/winpe", handle(svc.WinPE.List))
@@ -1009,7 +1007,7 @@ func uploadChunkHandler(up UploadService) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		offset, err := parseContentRangeStart(r.Header.Get("Content-Range"))
 		if err != nil {
-			http.Error(w, err.Error(), http.StatusBadRequest)
+			writeStatusError(w, err, http.StatusBadRequest)
 			return
 		}
 		st, err := up.Append(r.Context(), chi.URLParam(r, "id"), offset, r.Body)
@@ -1021,23 +1019,23 @@ func uploadChunkHandler(up UploadService) http.HandlerFunc {
 func parseContentRangeStart(h string) (int64, error) {
 	h = strings.TrimSpace(h)
 	if h == "" {
-		return 0, fmt.Errorf("缺少 Content-Range：分片必须说明自己从第几字节开始，否则续传会变成覆盖")
+		return 0, errs.Tag(fmt.Errorf("缺少 Content-Range：分片必须说明自己从第几字节开始，否则续传会变成覆盖"), "apiErr.b043886457", nil)
 	}
 	rest, ok := strings.CutPrefix(h, "bytes ")
 	if !ok {
-		return 0, fmt.Errorf("Content-Range 格式应为 bytes <起>-<止>/<总>，收到 %q", h)
+		return 0, errs.Tag(fmt.Errorf("Content-Range 格式应为 bytes <起>-<止>/<总>，收到 %q", h), "apiErr.5316f63295", map[string]string{"a0": fmt.Sprintf("%q", h)})
 	}
 	span, _, ok := strings.Cut(rest, "/")
 	if !ok {
-		return 0, fmt.Errorf("Content-Range 缺少总长度：%q", h)
+		return 0, errs.Tag(fmt.Errorf("Content-Range 缺少总长度：%q", h), "apiErr.b4d8b7cd28", map[string]string{"a0": fmt.Sprintf("%q", h)})
 	}
 	startStr, _, ok := strings.Cut(span, "-")
 	if !ok {
-		return 0, fmt.Errorf("Content-Range 缺少结束位置：%q", h)
+		return 0, errs.Tag(fmt.Errorf("Content-Range 缺少结束位置：%q", h), "apiErr.81b8626c0c", map[string]string{"a0": fmt.Sprintf("%q", h)})
 	}
 	start, err := strconv.ParseInt(strings.TrimSpace(startStr), 10, 64)
 	if err != nil || start < 0 {
-		return 0, fmt.Errorf("Content-Range 的起点不是合法数字：%q", h)
+		return 0, errs.Tag(fmt.Errorf("Content-Range 的起点不是合法数字：%q", h), "apiErr.2a5c134283", map[string]string{"a0": fmt.Sprintf("%q", h)})
 	}
 	return start, nil
 }
@@ -1202,7 +1200,7 @@ func bootHandler(clusterToken string, service BootScriptService, auth AuthServic
 				http.Error(w, "unknown mac", http.StatusNotFound)
 				return
 			}
-			if writeError(w, err) {
+			if writeClientError(w, err) {
 				return
 			}
 		} else if reject {
@@ -1216,7 +1214,7 @@ func bootHandler(clusterToken string, service BootScriptService, auth AuthServic
 			http.Error(w, "unknown mac", http.StatusNotFound)
 			return
 		}
-		if writeError(w, err) {
+		if writeClientError(w, err) {
 			return
 		}
 		if err := service.CheckBootMode(r.Context(), mac, platform); err != nil {
@@ -1341,17 +1339,17 @@ func loginHandler(service AuthService, audit AuditService) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		var req platform.LoginRequest
 		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
-			http.Error(w, "请求格式错误", http.StatusBadRequest)
+			writeError(w, errs.Coded(errs.Invalid("请求格式错误"), "common.badRequest", nil))
 			return
 		}
 		result, err := service.Login(r.Context(), req)
 		if errors.Is(err, platform.ErrInvalidCredentials) {
 			recordLogin(r, audit, req.Username, "err", "登录失败：用户名或密码错误")
-			http.Error(w, "用户名或密码错误", http.StatusUnauthorized)
+			writeError(w, errs.Coded(errs.Unauthorized("用户名或密码错误"), "common.badLogin", nil))
 			return
 		}
 		if err != nil {
-			http.Error(w, err.Error(), http.StatusInternalServerError)
+			writeStatusError(w, err, http.StatusInternalServerError)
 			return
 		}
 		recordLogin(r, audit, req.Username, "ok", "登录成功")
@@ -1485,25 +1483,80 @@ func deriveModuleAction(method, path string) (module, action string) {
 	return module, action
 }
 
-// writeError 是传输层唯一的错误适配器：按控制层错误类别映射 HTTP 状态（404/409/400/401/403），未分类的一律 500。
+// writeError 是面板接口的错误适配器：按控制层错误类别映射 HTTP 状态（404/409/400/401/403），未分类的一律 500。
+// 带翻译键的错误写成 JSON 封套；没有键的仍是纯文本。
 func writeError(w http.ResponseWriter, err error) bool {
-	switch {
-	case err == nil:
+	if err == nil {
 		return false
-	case errs.IsNotFound(err):
-		http.Error(w, err.Error(), http.StatusNotFound)
-	case errors.Is(err, errs.ErrConflict):
-		http.Error(w, err.Error(), http.StatusConflict)
-	case errors.Is(err, errs.ErrInvalid):
-		http.Error(w, err.Error(), http.StatusBadRequest)
-	case errors.Is(err, errs.ErrUnauthorized):
-		http.Error(w, err.Error(), http.StatusUnauthorized)
-	case errors.Is(err, errs.ErrForbidden):
-		http.Error(w, err.Error(), http.StatusForbidden)
-	default:
-		http.Error(w, err.Error(), http.StatusInternalServerError)
 	}
+	writeStatusError(w, err, errorStatus(err))
 	return true
+}
+
+// writeClientError 给 iPXE 和 WinPE 用。状态码与面板相同，正文始终是纯文本：启动程序按原文读失败原因。
+func writeClientError(w http.ResponseWriter, err error) bool {
+	if err == nil {
+		return false
+	}
+	http.Error(w, err.Error(), errorStatus(err))
+	return true
+}
+
+func errorStatus(err error) int {
+	switch {
+	case errs.IsNotFound(err):
+		return http.StatusNotFound
+	case errors.Is(err, errs.ErrConflict):
+		return http.StatusConflict
+	case errors.Is(err, errs.ErrInvalid):
+		return http.StatusBadRequest
+	case errors.Is(err, errs.ErrUnauthorized):
+		return http.StatusUnauthorized
+	case errors.Is(err, errs.ErrForbidden):
+		return http.StatusForbidden
+	default:
+		return http.StatusInternalServerError
+	}
+}
+
+// writeStatusError 在调用方已经定好状态码时写出错误。有翻译键就写 JSON，没有则仍是纯文本。
+func writeStatusError(w http.ResponseWriter, err error, status int) {
+	var coded interface {
+		ErrorCode() string
+		ErrorArgs() map[string]string
+	}
+	var withParts interface {
+		ErrorParts() []errs.Part
+	}
+	code := ""
+	var args map[string]string
+	if errors.As(err, &coded) {
+		code = coded.ErrorCode()
+		args = coded.ErrorArgs()
+	}
+	var parts []errs.Part
+	if errors.As(err, &withParts) {
+		parts = withParts.ErrorParts()
+	}
+	if code == "" && len(parts) == 0 {
+		http.Error(w, err.Error(), status)
+		return
+	}
+	if args == nil {
+		args = map[string]string{}
+	}
+	body := map[string]any{"code": code, "args": args, "message": err.Error()}
+	if len(parts) > 0 {
+		encoded := make([]errs.Part, len(parts))
+		for i, p := range parts {
+			if p.Args == nil {
+				p.Args = map[string]string{}
+			}
+			encoded[i] = p
+		}
+		body["parts"] = encoded
+	}
+	writeJSON(w, status, body)
 }
 
 func authMiddleware(service AuthService) func(http.Handler) http.Handler {
@@ -1515,12 +1568,12 @@ func authMiddleware(service AuthService) func(http.Handler) http.Handler {
 			}
 			token := bearerToken(r)
 			if token == "" {
-				http.Error(w, "未登录", http.StatusUnauthorized)
+				writeError(w, errs.Coded(errs.Unauthorized("未登录"), "common.notSignedIn", nil))
 				return
 			}
 			info, err := service.VerifyToken(token)
 			if err != nil {
-				http.Error(w, "登录凭证无效或已过期", http.StatusUnauthorized)
+				writeError(w, errs.Coded(errs.Unauthorized("登录凭证无效或已过期"), "common.tokenInvalid", nil))
 				return
 			}
 			ctx := context.WithValue(r.Context(), userCtxKey, info)
@@ -1538,6 +1591,7 @@ func runtimeHandler(cfg RuntimeConfig, settings SettingsService) http.HandlerFun
 				return
 			}
 			resp.ImportDir, resp.ImportDirError = view.ImportDir, view.ImportDirError
+			resp.ImportDirErrorCode, resp.ImportDirErrorArgs = view.ImportDirErrorCode, view.ImportDirErrorArgs
 		}
 		writeJSON(w, http.StatusOK, resp)
 	}
@@ -1547,7 +1601,7 @@ func terminalTemplateHandler() http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		data, err := assets.TerminalTemplateXLSX()
 		if err != nil {
-			http.Error(w, err.Error(), http.StatusInternalServerError)
+			writeStatusError(w, err, http.StatusInternalServerError)
 			return
 		}
 		writeXLSX(w, "terminal-template.xlsx", data)
@@ -1558,7 +1612,7 @@ func exportTerminalsHandler(service TerminalService) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		data, err := service.Export(r.Context(), r.URL.Query().Get("group_id"))
 		if err != nil {
-			http.Error(w, err.Error(), http.StatusInternalServerError)
+			writeStatusError(w, err, http.StatusInternalServerError)
 			return
 		}
 		writeXLSX(w, "terminals.xlsx", data)
@@ -1569,16 +1623,16 @@ func importTerminalsHandler(service TerminalService) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		data, err := readImportFile(r)
 		if err != nil {
-			http.Error(w, "导入文件无效", http.StatusBadRequest)
+			writeError(w, errs.Tag(errs.Invalid("导入文件无效"), "apiErr.10adf50699", nil))
 			return
 		}
 		result, err := service.Import(r.Context(), data)
 		if errors.Is(err, assets.ErrTerminalImportInvalid) {
-			http.Error(w, "导入文件无效", http.StatusBadRequest)
+			writeError(w, errs.Tag(errs.Invalid("导入文件无效"), "apiErr.10adf50699", nil))
 			return
 		}
 		if err != nil {
-			http.Error(w, err.Error(), http.StatusInternalServerError)
+			writeStatusError(w, err, http.StatusInternalServerError)
 			return
 		}
 		if len(result.Errors) > 0 {
@@ -1598,7 +1652,7 @@ func stopTerminalSuperHandler(service TerminalService) http.HandlerFunc {
 		var req assets.SuperStopRequest
 		if r.Body != nil {
 			if err := json.NewDecoder(r.Body).Decode(&req); err != nil && !errors.Is(err, io.EOF) {
-				http.Error(w, "请求格式错误", http.StatusBadRequest)
+				writeError(w, errs.Tag(errs.Invalid("请求格式错误"), "common.badRequest", nil))
 				return
 			}
 		}
@@ -1635,18 +1689,18 @@ func uploadDriverPackHandler(service DriverService) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		r.Body = http.MaxBytesReader(w, r.Body, maxDriverUploadBytes)
 		if err := r.ParseMultipartForm(64 << 20); err != nil {
-			http.Error(w, "上传表单无效", http.StatusBadRequest)
+			writeError(w, errs.Tag(errs.Invalid("上传表单无效"), "apiErr.bddd117599", nil))
 			return
 		}
 		file, header, err := r.FormFile("file")
 		if err != nil {
-			http.Error(w, "缺少文件字段", http.StatusBadRequest)
+			writeError(w, errs.Tag(errs.Invalid("缺少文件字段"), "apiErr.fddf824939", nil))
 			return
 		}
 		defer file.Close()
 		data, err := io.ReadAll(file)
 		if err != nil {
-			http.Error(w, "读取上传内容失败", http.StatusBadRequest)
+			writeError(w, errs.Tag(errs.Invalid("读取上传内容失败"), "apiErr.2dc067d8a6", nil))
 			return
 		}
 		req := adapt.UploadDriverPackRequest{
@@ -1788,9 +1842,7 @@ func gateMiddleware(gate *ha.Gate) func(http.Handler) http.Handler {
 				if errors.As(err, &closed) && closed.ActiveURL != "" {
 					w.Header().Set("Location", closed.ActiveURL)
 				}
-				w.Header().Set("Content-Type", "application/json")
-				w.WriteHeader(http.StatusServiceUnavailable)
-				_ = json.NewEncoder(w).Encode(map[string]string{"error": err.Error()})
+				writeLegacyCodedError(w, http.StatusServiceUnavailable, err)
 				return
 			}
 			next.ServeHTTP(w, r)
@@ -1812,14 +1864,14 @@ func adoptNodeHandler(adopt func(ctx context.Context, addr string) error) http.H
 			Address string `json:"address"`
 		}
 		if err := json.NewDecoder(req.Body).Decode(&body); err != nil || strings.TrimSpace(body.Address) == "" {
-			http.Error(w, "请指明要纳管的节点地址", http.StatusBadRequest)
+			writeError(w, errs.Tag(errs.Invalid("请指明要纳管的节点地址"), "apiErr.1aee15bfd1", nil))
 			return
 		}
 		addr := strings.TrimSpace(body.Address)
 		// 地址是「主机:端口」（发现列表给的就是这个形式）。只填 IP 拨出去会落到 80 端口，
 		// 报成「节点未响应」会让人去查网络，而错的是输入。
 		if host, port, err := net.SplitHostPort(addr); err != nil || host == "" || !validPort(port) {
-			http.Error(w, "节点地址要写成「IP:端口」，如 192.168.10.5:8080", http.StatusBadRequest)
+			writeError(w, errs.Tag(errs.Invalid("节点地址要写成「IP:端口」，如 192.168.10.5:8080"), "apiErr.9ab1664b42", nil))
 			return
 		}
 		if err := adopt(req.Context(), addr); err != nil {
@@ -1827,7 +1879,7 @@ func adoptNodeHandler(adopt func(ctx context.Context, addr string) error) http.H
 			if errors.Is(err, ha.ErrNotAdoptable) || errors.Is(err, ha.ErrNotClustered) {
 				code = http.StatusConflict
 			}
-			http.Error(w, err.Error(), code)
+			writeStatusError(w, err, code)
 			return
 		}
 		w.WriteHeader(http.StatusAccepted)
@@ -1872,4 +1924,27 @@ func forwardBootRead(w http.ResponseWriter, r *http.Request, svc Services, logge
 	w.WriteHeader(status)
 	_, _ = w.Write(body)
 	return true
+}
+
+// writeLegacyCodedError 在保留 {"error": "..."} 平铺字符串兼容性的同时附带 code/args 供多语言前端解析。
+func writeLegacyCodedError(w http.ResponseWriter, status int, err error) {
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(status)
+	msg := err.Error()
+	code, args := errs.Code(err)
+	if len(args) == 0 {
+		out := map[string]string{"error": msg}
+		if code != "" {
+			out["code"] = code
+			out["message"] = msg
+		}
+		_ = json.NewEncoder(w).Encode(out)
+		return
+	}
+	_ = json.NewEncoder(w).Encode(struct {
+		Error   string            `json:"error"`
+		Message string            `json:"message,omitempty"`
+		Code    string            `json:"code,omitempty"`
+		Args    map[string]string `json:"args,omitempty"`
+	}{Error: msg, Message: msg, Code: code, Args: args})
 }

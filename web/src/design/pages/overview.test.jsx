@@ -6,6 +6,7 @@ import { StoreProvider, useStore } from '../store.jsx';
 import userEvent from '@testing-library/user-event';
 import { ConfirmProvider } from '../overlay.jsx';
 import { PageOverview } from './overview.jsx';
+import i18n from '../../i18n.js';
 
 // 总览在集群里必须按集群统计池和容量，不能只报本机。
 const NODES = [
@@ -137,6 +138,19 @@ describe('总览页的集群口径', () => {
     expect(within(card).getByText(/10\.0\.0\.4/)).toBeTruthy();
     const row = within(card).getByText(/10\.0\.0\.4/).closest('div');
     expect(row.parentElement.textContent).toMatch(/2 台/);
+  });
+
+  it('总览文案跟着当前语言走', async () => {
+    await i18n.changeLanguage('en');
+    stubApi();
+    renderPage();
+    expect(await screen.findByText('Cluster')).toBeTruthy();
+    expect(screen.getByText('Storage pools')).toBeTruthy();
+    expect(screen.getByText('Storage pool capacity')).toBeTruthy();
+    expect(screen.getByText('Create a system image')).toBeTruthy();
+    expect(screen.queryByText('集群')).toBeNull();
+    expect(screen.queryByText('存储池容量')).toBeNull();
+    expect(screen.queryByText('创建系统镜像')).toBeNull();
   });
 });
 

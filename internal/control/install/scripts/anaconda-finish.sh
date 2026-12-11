@@ -7,7 +7,7 @@ report_failure() {
   curl -fsS --max-time 30 --data-binary @/tmp/nd-install.log "${BASE}log/install.log" || true
   [ ! -f /tmp/anaconda.log ] || curl -fsS --max-time 30 --data-binary @/tmp/anaconda.log "${BASE}log/anaconda.log" || true
   if [ "$rc" -ne 0 ]; then
-    curl -fsS --max-time 30 -H 'Content-Type: application/json' --data '{"attempt":__ATTEMPT__,"phase":"failed","message":"RHEL 系无盘启动准备失败，请查看安装日志"}' "${BASE}report" || true
+    curl -fsS --max-time 30 -H 'Content-Type: application/json' --data '{"attempt":__ATTEMPT__,"phase":"failed","message":"RHEL 系无盘启动准备失败，请查看安装日志","message_code":"install.report.rhelPrepFailed"}' "${BASE}report" || true
   fi
 }
 trap report_failure EXIT
@@ -91,4 +91,4 @@ chroot "$ROOT" restorecon -RF /usr/local/sbin /etc/systemd/system /etc/NetworkMa
 # Remove installation credentials from Anaconda's generated copies.
 rm -f "$ROOT/root/anaconda-ks.cfg" "$ROOT/root/original-ks.cfg"
 rm -rf "$ROOT/var/log/anaconda"
-curl -fsS --max-time 30 -H 'Content-Type: application/json' --data '{"attempt":__ATTEMPT__,"phase":"initializing","progress":90,"message":"RHEL 系安装与启动准备完成，正在验证首次启动"}' "${BASE}report"
+curl -fsS --max-time 30 -H 'Content-Type: application/json' --data '{"attempt":__ATTEMPT__,"phase":"initializing","progress":90,"message":"RHEL 系安装与启动准备完成，正在验证首次启动","message_code":"install.report.rhelReady"}' "${BASE}report"

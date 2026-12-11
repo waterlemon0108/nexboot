@@ -9,6 +9,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/tianwei/diskless/internal/control/errs"
 	"github.com/tianwei/diskless/internal/domain"
 	"github.com/tianwei/diskless/internal/storage"
 	"github.com/tianwei/diskless/internal/storage/iscsi"
@@ -22,7 +23,7 @@ var installationLUNs = []int{0, 1}
 
 func validateInstallDisk(req storage.InstallationDiskReq) error {
 	if !installID.MatchString(req.ID) || !installMAC.MatchString(storage.NormalizeMAC(req.MAC)) {
-		return fmt.Errorf("安装会话或客户机 MAC 无效，请重新创建安装任务")
+		return errs.Tag(fmt.Errorf("安装会话或客户机 MAC 无效，请重新创建安装任务"), "apiErr.e2e9be1560", nil)
 	}
 	return nil
 }
@@ -37,7 +38,7 @@ func (a *Agent) installationOffline(ctx context.Context, mac string) error {
 	}
 	for _, m := range active {
 		if storage.NormalizeMAC(m) == storage.NormalizeMAC(mac) {
-			return fmt.Errorf("请先关闭客户机 %s，等待安装盘连接断开后重试", mac)
+			return errs.Tag(fmt.Errorf("请先关闭客户机 %s，等待安装盘连接断开后重试", mac), "apiErr.11419dfd4c", map[string]string{"a0": fmt.Sprintf("%s", mac)})
 		}
 	}
 	return nil
@@ -49,11 +50,11 @@ func (a *Agent) PrepareInstallation(ctx context.Context, req storage.Installatio
 		return storage.LUNInfo{}, err
 	}
 	if req.SizeBytes < 16<<30 {
-		return storage.LUNInfo{}, fmt.Errorf("系统安装盘至少需要 16 GiB")
+		return storage.LUNInfo{}, errs.Tag(fmt.Errorf("系统安装盘至少需要 16 GiB"), "apiErr.80425b39f7", nil)
 	}
 	if req.MediaPath != "" {
 		if fi, err := os.Stat(req.MediaPath); err != nil || !fi.Mode().IsRegular() {
-			return storage.LUNInfo{}, fmt.Errorf("安装介质 %s 不在本节点，请放弃这次安装后重新开始", req.MediaPath)
+			return storage.LUNInfo{}, errs.Tag(fmt.Errorf("安装介质 %s 不在本节点，请放弃这次安装后重新开始", req.MediaPath), "apiErr.251d98ebdb", map[string]string{"a0": fmt.Sprintf("%s", req.MediaPath)})
 		}
 	}
 	defer a.lockClient(req.MAC)()
@@ -65,7 +66,7 @@ func (a *Agent) PrepareInstallation(ctx context.Context, req storage.Installatio
 	for _, d := range datasets {
 		c := storage.Classify(datasetName(d))
 		if c.MAC == storage.NormalizeMAC(req.MAC) && (c.Kind == storage.CarrierAdapt || c.Kind == storage.CarrierSuper || (c.Kind == storage.CarrierInstallation && d != dataset)) {
-			return storage.LUNInfo{}, fmt.Errorf("客户机 %s 有其他安装、适配或超管磁盘，请先结束原任务", req.MAC)
+			return storage.LUNInfo{}, errs.Tag(fmt.Errorf("客户机 %s 有其他安装、适配或超管磁盘，请先结束原任务", req.MAC), "apiErr.86c14c0ec7", map[string]string{"a0": fmt.Sprintf("%s", req.MAC)})
 		}
 	}
 	if !req.Booting {
@@ -91,8 +92,9 @@ func (a *Agent) PrepareInstallation(ctx context.Context, req storage.Installatio
 		out, err := a.runner.Run(ctx, "losetup", "--read-only", "--find", "--show", req.MediaPath)
 		loop := strings.TrimSpace(string(out))
 		if err != nil || !strings.HasPrefix(loop, "/dev/loop") {
-			return storage.LUNInfo{}, fmt.Errorf("挂载安装介质 %s 失败：%v：%s", req.MediaPath, err, loop)
+			return storage.LUNInfo{}, errs.Tag(fmt.Errorf("挂载安装介质 %s 失败：%v：%s", req.MediaPath, err, loop), "apiErr.38b42d746f", map[string]string{"a0": fmt.Sprintf("%s", req.MediaPath), "a1": fmt.Sprintf("%v", err), "a2": fmt.Sprintf("%s", loop)})
 		}
+
 		// LIO 打开后立即 detach：loop 转为自动回收，backstore 从任何路径被拆都不会留下它。
 		defer a.runner.Run(context.Background(), "losetup", "--detach", loop)
 		media := export
@@ -104,7 +106,7 @@ func (a *Agent) PrepareInstallation(ctx context.Context, req storage.Installatio
 		return storage.LUNInfo{}, err
 	}
 	if len(luns) != len(exports) {
-		return storage.LUNInfo{}, fmt.Errorf("安装盘导出未返回唯一系统盘，请检查存储节点")
+		return storage.LUNInfo{}, errs.Tag(fmt.Errorf("安装盘导出未返回唯一系统盘，请检查存储节点"), "apiErr.f37504b849", nil)
 	}
 	return storage.LUNInfo{Server: a.server, Target: luns[0].Target, System: luns[0]}, nil
 }
@@ -141,7 +143,7 @@ func (a *Agent) CleanupInstallationCandidate(ctx context.Context, req storage.In
 		return nil
 	}
 	if !strings.HasPrefix(req.ID, "install-") || req.ImageID != "iso_"+strings.TrimPrefix(req.ID, "install-") || !installationImageID(req.ImageID) {
-		return fmt.Errorf("候选镜像不属于本次安装，请检查安装任务")
+		return errs.Tag(fmt.Errorf("候选镜像不属于本次安装，请检查安装任务"), "apiErr.fad17470fe", nil)
 	}
 	defer a.lockClient(req.MAC)()
 	top, err := readTopology(ctx, a.zfs)
@@ -174,7 +176,7 @@ func (a *Agent) CleanupInstallationCandidate(ctx context.Context, req storage.In
 			continue
 		}
 		if dataset != client || parent == client {
-			return fmt.Errorf("安装候选镜像仍被 %s 引用，请先检查该磁盘", dataset)
+			return errs.Tag(fmt.Errorf("安装候选镜像仍被 %s 引用，请先检查该磁盘", dataset), "apiErr.4261e7e96a", map[string]string{"a0": fmt.Sprintf("%s", dataset)})
 		}
 	}
 	if verification {
@@ -197,7 +199,7 @@ func (a *Agent) SaveInstallation(ctx context.Context, req storage.InstallationSa
 		return storage.ImportImageResult{}, err
 	}
 	if !installationImageID(req.ImageID) || strings.TrimSpace(req.Name) == "" || (req.OSType != domain.OSTypeWindows && req.OSType != domain.OSTypeLinux) {
-		return storage.ImportImageResult{}, fmt.Errorf("镜像名称或系统类型无效，请检查安装任务")
+		return storage.ImportImageResult{}, errs.Tag(fmt.Errorf("镜像名称或系统类型无效，请检查安装任务"), "apiErr.c592486e96", nil)
 	}
 	defer a.lockClient(req.MAC)()
 	if err := a.installationOffline(ctx, req.MAC); err != nil {
@@ -212,10 +214,10 @@ func (a *Agent) SaveInstallation(ctx context.Context, req storage.InstallationSa
 	configID := storage.DefaultConfigName(req.ImageID)
 	config := a.zfs.Dataset(configID)
 	if slices.Contains(datasets, work) && slices.Contains(datasets, image) {
-		return storage.ImportImageResult{}, fmt.Errorf("候选镜像 %s 已存在，请保留安装盘并检查任务", req.ImageID)
+		return storage.ImportImageResult{}, errs.Tag(fmt.Errorf("候选镜像 %s 已存在，请保留安装盘并检查任务", req.ImageID), "apiErr.e6c828f53d", map[string]string{"a0": fmt.Sprintf("%s", req.ImageID)})
 	}
 	if !slices.Contains(datasets, work) && !slices.Contains(datasets, image) {
-		return storage.ImportImageResult{}, fmt.Errorf("客户机 %s 的安装盘未找到，请检查存储池；不会重新创建或格式化", req.MAC)
+		return storage.ImportImageResult{}, errs.Tag(fmt.Errorf("客户机 %s 的安装盘未找到，请检查存储池；不会重新创建或格式化", req.MAC), "apiErr.602ce9a405", map[string]string{"a0": fmt.Sprintf("%s", req.MAC)})
 	}
 	if slices.Contains(datasets, work) {
 		if err := a.exporter.TeardownTarget(ctx, iscsi.TargetForMAC(req.MAC), installationLUNs); err != nil {

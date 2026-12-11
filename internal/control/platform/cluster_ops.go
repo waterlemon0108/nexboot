@@ -9,11 +9,12 @@ import (
 	"net/url"
 	"time"
 
+	"github.com/tianwei/diskless/internal/control/errs"
 	"github.com/tianwei/diskless/internal/store"
 )
 
 // ErrWrongNode 是节点被要求以别的节点身份执行时的应答：控制台点名目标，节点先核对再执行。
-var ErrWrongNode = fmt.Errorf("请求指名的节点不是本机")
+var ErrWrongNode = errs.Tag(fmt.Errorf("请求指名的节点不是本机"), "apiErr.4d1ca0db2a", nil)
 
 // AssertSelf 拒绝发给别的节点的操作。节点表里的陈旧地址可能已指向另一台机器，
 // 重启错机器的 iSCSI 不会报错，只会让另一批客户机静默掉盘。want 为空表示未点名（本机直接调用），照旧放行。
@@ -21,7 +22,9 @@ func AssertSelf(self, want string) error {
 	if want == "" || want == self {
 		return nil
 	}
-	return fmt.Errorf("%w：本机是 %s，请求要的是 %s", ErrWrongNode, self, want)
+	args := map[string]string{"a1": self, "a2": want}
+	errs.EmbedArg(args, "a0", ErrWrongNode)
+	return errs.Tag(fmt.Errorf("%w：本机是 %s，请求要的是 %s", ErrWrongNode, self, want), "apiErr.60b0e2674b", args)
 }
 
 // ClusterServiceOps 在集群任一节点上执行服务操作或读日志，不限于控制台当前连着的那台，
@@ -84,10 +87,10 @@ func (c ClusterServiceOps) timeout() time.Duration {
 func (c ClusterServiceOps) peerURL(ctx context.Context, nodeID string) (string, error) {
 	srv, err := c.Store.Servers().Get(ctx, nodeID)
 	if err != nil {
-		return "", fmt.Errorf("节点 %s 不在集群花名册里：%w", nodeID, err)
+		return "", errs.Tag(fmt.Errorf("节点 %s 不在集群花名册里：%w", nodeID, err), "apiErr.eefcf71d7f", map[string]string{"a0": fmt.Sprintf("%s", nodeID), "a1": fmt.Sprintf("%s", err)})
 	}
 	if srv.APIURL == "" {
-		return "", fmt.Errorf("节点 %s 没有登记管理地址，无法远程操作", nodeID)
+		return "", errs.Tag(fmt.Errorf("节点 %s 没有登记管理地址，无法远程操作", nodeID), "apiErr.4698a13907", map[string]string{"a0": fmt.Sprintf("%s", nodeID)})
 	}
 	return srv.APIURL, nil
 }
@@ -108,7 +111,7 @@ func (c ClusterServiceOps) postAction(ctx context.Context, apiURL, node, key, ac
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode >= 300 {
-		return fmt.Errorf("节点 %s 拒绝了该操作：%s", node, resp.Status)
+		return errs.Tag(fmt.Errorf("节点 %s 拒绝了该操作：%s", node, resp.Status), "apiErr.479abc0d2c", map[string]string{"a0": fmt.Sprintf("%s", node), "a1": fmt.Sprintf("%s", resp.Status)})
 	}
 	return nil
 }
@@ -126,7 +129,7 @@ func (c ClusterServiceOps) fetchLogs(ctx context.Context, apiURL, node, key stri
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode >= 300 {
-		return "", fmt.Errorf("节点 %s 未能返回日志：%s", node, resp.Status)
+		return "", errs.Tag(fmt.Errorf("节点 %s 未能返回日志：%s", node, resp.Status), "apiErr.ee6143459b", map[string]string{"a0": fmt.Sprintf("%s", node), "a1": fmt.Sprintf("%s", resp.Status)})
 	}
 	var out struct {
 		Logs string `json:"logs"`

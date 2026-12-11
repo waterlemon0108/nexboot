@@ -4,6 +4,8 @@ import (
 	"errors"
 	"strings"
 	"testing"
+
+	"github.com/tianwei/diskless/internal/control/errs"
 )
 
 // 闸门是单写入者守卫：在允许修改的节点上打开，在备机上关闭。关闭时必须用运维能执行的话指出主机在哪。
@@ -24,6 +26,9 @@ func TestGateOpenAndClosed(t *testing.T) {
 	}
 	if closed.ActiveURL != "http://192.168.50.10:8080" || !strings.Contains(closed.Error(), "备机") {
 		t.Fatalf("closed = %#v", closed)
+	}
+	if code, args := errs.Code(err); code != "ha.gate.standbyAt" || args["url"] != "http://192.168.50.10:8080" {
+		t.Fatalf("closed error code=%q args=%#v", code, args)
 	}
 
 	g.Open()

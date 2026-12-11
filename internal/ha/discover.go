@@ -13,14 +13,16 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/tianwei/diskless/internal/control/errs"
 )
 
 // ErrNotAdoptable 表示节点拒绝被纳管：它有池或已在集群中。原样展示，因为处理方式不同于
 // 「连不上」：那台机器必须在它自己的界面上加入。
-var ErrNotAdoptable = errors.New("该节点不是出厂态，不接受自动纳管")
+var ErrNotAdoptable = errs.Tag(errors.New("该节点不是出厂态，不接受自动纳管"), "apiErr.92ab5fcc67", nil)
 
 // ErrNotClustered 表示本机还是单机，没有可以下发给新节点的虚 IP 和令牌。
-var ErrNotClustered = errors.New("本机还没有组建集群，不能添加节点。请先到「系统参数 → 高可用」点「创建集群」设置虚 IP，再回来添加节点")
+var ErrNotClustered = errs.Tag(errors.New("本机还没有组建集群，不能添加节点。请先到「系统参数 → 高可用」点「创建集群」设置虚 IP，再回来添加节点"), "apiErr.a25720cf88", nil)
 
 // Candidate 是控制台可以提议加入的一台机器。
 type Candidate struct {
@@ -114,7 +116,7 @@ func (d Discovery) AdoptNode(ctx context.Context, addr string) error {
 	req.Header.Set("Content-Type", "application/json")
 	resp, err := d.client().Do(req)
 	if err != nil {
-		return fmt.Errorf("节点 %s 未响应：%w", addr, err)
+		return errs.Tag(fmt.Errorf("节点 %s 未响应：%w", addr, err), "apiErr.4ba9e61982", map[string]string{"a0": fmt.Sprintf("%s", addr), "a1": fmt.Sprintf("%s", err)})
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode == http.StatusAccepted {
@@ -123,9 +125,18 @@ func (d Discovery) AdoptNode(ctx context.Context, addr string) error {
 	msg, _ := io.ReadAll(io.LimitReader(resp.Body, 512))
 	detail := strings.TrimSpace(string(msg))
 	if resp.StatusCode == http.StatusConflict || resp.StatusCode == http.StatusForbidden {
-		return fmt.Errorf("%w：%s", ErrNotAdoptable, detail)
+		args := map[string]string{"a1": detail}
+		errs.EmbedArg(args, "a0", ErrNotAdoptable)
+		if code := resp.Header.Get("Nexboot-Error-Code"); code != "" {
+			args["a1_code"] = code
+		}
+		return errs.Tag(fmt.Errorf("%w：%s", ErrNotAdoptable, detail), "apiErr.231eeecf28", args)
 	}
-	return fmt.Errorf("纳管节点 %s 失败（%s）：%s", addr, resp.Status, detail)
+	err = errs.Tag(fmt.Errorf("纳管节点 %s 失败（%s）：%s", addr, resp.Status, detail), "apiErr.957ccef922", map[string]string{"a0": addr, "a1": resp.Status, "a2": detail})
+	if code := resp.Header.Get("Nexboot-Error-Code"); code != "" {
+		return errs.Tag(err, code, nil)
+	}
+	return err
 }
 
 // SubnetCandidates 列出 cidr 内与 port 组合的所有主机地址，跳过本节点已在应答的地址。

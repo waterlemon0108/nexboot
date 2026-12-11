@@ -9,6 +9,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/tianwei/diskless/internal/control/errs"
 	"github.com/tianwei/diskless/internal/storage"
 	"github.com/tianwei/diskless/internal/storage/zfs"
 )
@@ -23,7 +24,7 @@ func (a *Agent) PoolFacts(ctx context.Context, pool string) (storage.PoolFacts, 
 		return storage.PoolFacts{}, err
 	}
 	if !slices.Contains(names, pool) {
-		return storage.PoolFacts{}, fmt.Errorf("这台服务器上没有存储池 %s", pool)
+		return storage.PoolFacts{}, errs.Tag(fmt.Errorf("这台服务器上没有存储池 %s", pool), "apiErr.6bd4ba690a", map[string]string{"a0": fmt.Sprintf("%s", pool)})
 	}
 	facts, err := a.zfs.ListPoolFacts(ctx, pool)
 	if err != nil {

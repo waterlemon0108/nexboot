@@ -1,21 +1,32 @@
 // 后端客户机状态只有在线、离线（旧数据的 unknown 按离线），没有电源和负载字段，页面不做这些显示。
 import React from 'react';
+import { useTranslation } from 'react-i18next';
+import i18n from '../../i18n.js';
 import { Icons } from '../icons.jsx';
 import { useStore } from '../store.jsx';
 import { Modal, useConfirm } from '../overlay.jsx';
 import { Field, Select, TableState, SearchBox, SegFilter, Pager } from '../primitives.jsx';
 import { api, downloadRaw } from '../../lib/api.js';
 import { redName, fmtCap, normMac, fmtMac } from '../../lib/format.js';
+import { textFromCode } from '../../lib/text.js';
 import { useResource, useMutation, usePolling, usePaged } from '../../lib/hooks.js';
 import { InstallationDetails, InstallationPhase } from '../installation.jsx';
 const { useState, useEffect, useRef } = React;
 
-const STATE = {
-  online:  { t: "在线", c: "emerald", dot: "live" },
-  offline: { t: "离线", c: "",        dot: "idle" },
+function tr(key, opts) {
+  return i18n.t(`terminals.${key}`, opts);
+}
+
+const STATE_STYLE = {
+  online:  { c: "emerald", dot: "live" },
+  offline: { c: "",        dot: "idle" },
   // ISO 安装借用期间开机走安装，在线离线会随安装阶段来回跳，统一显示安装中。
-  installing: { t: "安装中", c: "cyan", dot: "cyan" },
+  installing: { c: "cyan", dot: "cyan" },
 };
+function stateView(key) {
+  const style = STATE_STYLE[key] || STATE_STYLE.offline;
+  return { ...style, label: tr(`state.${STATE_STYLE[key] ? key : "offline"}`) };
+}
 // 只有在线、离线两种：没连过的（旧数据里的 unknown）就是离线。
 const stateOf = (t) => (t?.State === "online" ? "online" : "offline");
 const terminalName = (t) => String(t?.Name || t?.name || "").trim();
@@ -66,6 +77,7 @@ const fmtTime = (iso) => {
 };
 
 function PageTerminals() {
+  const { t } = useTranslation();
   const store = useStore();
   const conf = useConfirm();
   const { route, goto } = store;
@@ -97,7 +109,7 @@ function PageTerminals() {
   const installByMac = Object.fromEntries(((data && data.installs) || []).map(v => [normMac(v.mac), v]));
   const installOf = (t) => installByMac[normMac(t.MAC)] || null;
   const stateKey = (t) => (installOf(t) ? "installing" : stateOf(t));
-  const installLock = (t) => installOf(t) && `正在安装镜像「${installOf(t).name}」，安装结束或放弃后可操作`;
+  const installLock = (t) => installOf(t) && tr("installLock", { name: installOf(t).name });
   const groups = (data && data.groups) || [];
   const images = (data && data.images) || [];
   const nodes = (data && data.nodes) || [];
@@ -106,7 +118,7 @@ function PageTerminals() {
   const nodeLabel = (t) => {
     const id = t.StorageServerID;
     // 没记落点的是放置功能之前开过机的客户机；运维面对的是 VIP，不能显示成「本机」。
-    if (!id) return "未记录";
+    if (!id) return tr("nodeUnrecorded");
     return (nodes.find(n => n.id === id) || {}).ip || id;
   };
   const { busy, run } = useMutation(store.toast);
@@ -153,8 +165,8 @@ function PageTerminals() {
   const openEdit = (t) => setEditId(t.ID);
   const openAdd = () => { setForm({ name: "", mac: "", ip: "", group_id: groups[0]?.ID || "" }); setModal("add"); };
   const saveAdd = async () => {
-    if (!form.mac?.trim()) { store.toast("请输入 MAC 地址", "err"); return; }
-    if (!form.group_id) { store.toast("请选择所属分组", "err"); return; }
+    if (!form.mac?.trim()) { store.toast(tr("needMac"), "err"); return; }
+    if (!form.group_id) { store.toast(tr("needGroup"), "err"); return; }
     const ok = await run(() => api.createTerminal({
       name: form.name?.trim() || "",
       mac: form.mac.trim(),
@@ -162,15 +174,15 @@ function PageTerminals() {
       group_id: form.group_id,
       is_super: false,
       state: "offline",
-    }), "终端已添加", { reload: load, errMsg: "保存失败" });
+    }), tr("added"), { reload: load, errMsg: tr("saveFailed") });
     if (ok) setModal(null);
   };
   // 取消超管会当场删掉超管盘。按钮和编辑表单里改回普通是同一件事。
-  const confirmDropSuper = (t) => conf.ask({ title: "取消超管", danger: true, confirmText: "丢弃改动",
-    message: `取消后，「${terminalTitle(t)}」超管盘上未保存的改动将全部丢弃，且无法恢复。\n如需保留，请改用「关机后存还原点」。` });
+  const confirmDropSuper = (t) => conf.ask({ title: tr("dropSuperTitle"), danger: true, confirmText: tr("discard"),
+    message: tr("dropSuper", { name: terminalTitle(t) }) });
   const saveEdit = async (next) => {
-    if (!next.mac?.trim()) { store.toast("请输入 MAC 地址", "err"); return; }
-    if (!next.group_id) { store.toast("请选择所属分组", "err"); return; }
+    if (!next.mac?.trim()) { store.toast(tr("needMac"), "err"); return; }
+    if (!next.group_id) { store.toast(tr("needGroup"), "err"); return; }
     const before = terminals.find(x => x.ID === next.id);
     if (before?.IsSuper && !next.is_super && !(await confirmDropSuper(before))) return;
     const ok = await run(() => api.updateTerminal(next.id, {
@@ -180,30 +192,30 @@ function PageTerminals() {
       group_id: next.group_id,
       is_super: !!next.is_super,
       state: next.state || "offline",
-    }), "终端已更新", { reload: load, errMsg: "保存失败" });
+    }), tr("updated"), { reload: load, errMsg: tr("saveFailed") });
     if (ok) setEditId(null);
   };
 
   const deleteOne = async (t) => {
-    const ok = await conf.ask({ title: "删除终端", message: `确定删除「${terminalTitle(t)}」（${fmtMac(t.MAC)}）？其克隆盘将一并清理。`, danger: true });
+    const ok = await conf.ask({ title: tr("deleteTitle"), message: tr("deleteOne", { name: terminalTitle(t), mac: fmtMac(t.MAC) }), danger: true });
     if (!ok) return;
-    if (await run(() => api.deleteTerminal(t.ID), "终端已删除", { reload: load, errMsg: "删除失败" })) {
+    if (await run(() => api.deleteTerminal(t.ID), tr("deleted"), { reload: load, errMsg: tr("deleteFailed") })) {
       if (detailId === t.ID) setDetailId(null);
       if (editId === t.ID) setEditId(null);
     }
   };
   const bulkDelete = async () => {
-    const ok = await conf.ask({ title: "批量删除终端", message: `将删除 ${selectedIds.length} 台终端，无法恢复。`, danger: true, confirmText: "删除" });
+    const ok = await conf.ask({ title: tr("bulkDeleteTitle"), message: tr("bulkDeleteMsg", { n: selectedIds.length }), danger: true, confirmText: tr("delete") });
     if (!ok) return;
     const errs = [];
     for (const id of selectedIds) { try { await api.deleteTerminal(id); } catch (e) { errs.push(id); } }
-    store.toast(errs.length ? `完成，${errs.length} 台删除失败` : `已删除 ${selectedIds.length} 台`, errs.length ? "err" : "ok");
+    store.toast(errs.length ? tr("bulkDeletePartial", { n: errs.length }) : tr("bulkDeleted", { n: selectedIds.length }), errs.length ? "err" : "ok");
     clearSel(); await load();
   };
   const applyBulkGroup = async () => {
-    if (!form.group_id) { store.toast("请选择目标分组", "err"); return; }
+    if (!form.group_id) { store.toast(tr("needTargetGroup"), "err"); return; }
     if (await run(() => api.moveTerminals({ terminal_ids: selectedIds, group_id: form.group_id }),
-      `已移动 ${selectedIds.length} 台终端`, { reload: load, errMsg: "移动失败" })) {
+      tr("moved", { n: selectedIds.length }), { reload: load, errMsg: tr("moveFailed") })) {
       setModal(null); clearSel();
     }
   };
@@ -211,7 +223,7 @@ function PageTerminals() {
   const setSuper = async (t, enable) => {
     if (!enable && !(await confirmDropSuper(t))) return;
     return run(() => (enable ? api.enableSuper(t.ID) : api.disableSuper(t.ID)),
-      enable ? "已设为超管机" : "已取消超管", { reload: load });
+      enable ? tr("superOn") : tr("superOff"), { reload: load });
   };
   // 发布一块数据盘：只要一个名字。说明放在弹窗里，别塞进按钮或错误里。
   const openPublish = (t, disk) => {
@@ -219,9 +231,9 @@ function PageTerminals() {
     setModal("publish"); setDetailId(null);
   };
   const doPublish = async () => {
-    if (!form.publish_name?.trim()) { store.toast("请填写还原点名称", "err"); return; }
+    if (!form.publish_name?.trim()) { store.toast(tr("needPoint"), "err"); return; }
     if (await run(() => api.publishDataDisk(form.id, { disk_id: form.disk_id, name: form.publish_name.trim() }),
-      "发布任务已提交，客户机下次开机生效", { reload: load, errMsg: "发布失败" })) setModal(null);
+      tr("publishOk"), { reload: load, errMsg: tr("publishFailed") })) setModal(null);
   };
   const openStopSuper = (t) => {
     // 系统盘默认保存；分组数据盘加载后逐个列出，需单独勾选并填还原点名。
@@ -236,51 +248,51 @@ function PageTerminals() {
     // 填名字期间机器可能已经关了。
     const live = terminals.find(t => t.ID === form.id);
     if (live && live.State === "online") {
-      store.toast(`${form.name || "该超管机"}运行中，请先关机再保存`, "err");
+      store.toast(tr("superRunning", { name: form.name || tr("thisSuper") }), "err");
       return;
     }
     const saveSystem = form.save_system !== false;
     const systemName = (form.reduction_name || "").trim();
-    if (saveSystem && !systemName) { store.toast("请输入系统盘还原点名称", "err"); return; }
+    if (saveSystem && !systemName) { store.toast(tr("needSystemPoint"), "err"); return; }
     const dataDisks = [];
     for (const d of form.disks || []) {
       const save = form.saves?.[d.ID];
       if (!save?.on) continue;
       const name = (save.name || "").trim();
-      if (!name) { store.toast(`请输入数据盘 ${d.MountTarget} 的还原点名称`, "err"); return; }
+      if (!name) { store.toast(tr("needDataPoint", { mount: d.MountTarget }), "err"); return; }
       dataDisks.push({ disk_id: d.ID, reduction_name: name });
     }
-    if (!saveSystem && !dataDisks.length) { store.toast("至少勾选一块盘保存，或用「取消超管」丢弃改动", "err"); return; }
+    if (!saveSystem && !dataDisks.length) { store.toast(tr("needOneDisk"), "err"); return; }
     const body = { reduction_name: saveSystem ? systemName : "" };
     if (dataDisks.length) body.data_disks = dataDisks;
-    if (await run(() => api.stopSuper(form.id, body), "存还原点任务已提交", { reload: load })) setModal(null);
+    if (await run(() => api.stopSuper(form.id, body), tr("stopOk"), { reload: load })) setModal(null);
   };
   const setDiskSave = (id, patch) => setForm(f => ({ ...f, saves: { ...(f.saves || {}), [id]: { ...((f.saves || {})[id] || {}), ...patch } } }));
 
   const doExport = async () => {
     try { await downloadRaw(await api.exportTerminals(groupFilter === "all" ? "" : groupFilter), "terminals.xlsx"); }
-    catch (e) { store.toast(e.message || "导出失败", "err"); }
+    catch (e) { store.toast(e.message || tr("exportFailed"), "err"); }
   };
   const doTemplate = async () => {
     try { await downloadRaw(await api.terminalTemplate(), "terminals-template.xlsx"); }
-    catch (e) { store.toast(e.message || "下载失败", "err"); }
+    catch (e) { store.toast(e.message || tr("downloadFailed"), "err"); }
   };
   const doImport = async (file) => {
     const fd = new FormData(); fd.append("file", file);
     try {
       const r = await api.importTerminals(fd);
       const errN = (r.errors || []).length;
-      store.toast(`导入完成 · 新增 ${r.created || 0}${errN ? ` · ${errN} 行失败` : ""}`, errN ? "err" : "ok");
+      store.toast(errN ? tr("importDoneErr", { created: r.created || 0, n: errN }) : tr("importDone", { created: r.created || 0 }), errN ? "err" : "ok");
       await load();
-    } catch (e) { store.toast(e.message || "导入失败", "err"); }
+    } catch (e) { store.toast(e.message || tr("importFailed"), "err"); }
   };
 
   // 计数只放在筛选下拉里，不再另起一排看似可点的标签重复同样的数字。
   const stateOptions = [
-    { id: "all", label: "全部", n: terminals.length },
-    { id: "online", label: "在线", n: stateCount.online || 0 },
-    { id: "offline", label: "离线", n: stateCount.offline || 0 },
-    ...(stateCount.installing || stateFilter === "installing" ? [{ id: "installing", label: "安装中", n: stateCount.installing || 0 }] : []),
+    { id: "all", label: tr("all"), n: terminals.length },
+    { id: "online", label: tr("state.online"), n: stateCount.online || 0 },
+    { id: "offline", label: tr("state.offline"), n: stateCount.offline || 0 },
+    ...(stateCount.installing || stateFilter === "installing" ? [{ id: "installing", label: tr("state.installing"), n: stateCount.installing || 0 }] : []),
   ];
   const filterActive = filtered.length !== terminals.length;
 
@@ -288,10 +300,10 @@ function PageTerminals() {
     <div className="fade-in">
       {selectedIds.length > 0 && (
         <div className="card" style={{ padding: 10, marginBottom: 14, display: "flex", alignItems: "center", gap: 10, background: "var(--cyan-soft)", borderColor: "oklch(0.55 0.1 200 / 0.4)" }}>
-          <span className="chip cyan">已选 {selectedIds.length}</span>
-          <button className="btn" onClick={() => { setForm({ group_id: groups[0]?.ID || "" }); setModal("bulk-group"); }}>切换分组</button>
-          <button className="btn danger" onClick={bulkDelete}><Icons.Trash size={12}/> 删除</button>
-          <button className="btn ghost" onClick={clearSel} style={{ marginLeft: "auto" }}>取消选择</button>
+          <span className="chip cyan">{tr("selected", { n: selectedIds.length })}</span>
+          <button className="btn" onClick={() => { setForm({ group_id: groups[0]?.ID || "" }); setModal("bulk-group"); }}>{tr("switchGroup")}</button>
+          <button className="btn danger" onClick={bulkDelete}><Icons.Trash size={12}/> {tr("delete")}</button>
+          <button className="btn ghost" onClick={clearSel} style={{ marginLeft: "auto" }}>{tr("clearSelection")}</button>
         </div>
       )}
 
@@ -299,29 +311,29 @@ function PageTerminals() {
         <div style={{ display: "flex", alignItems: "center", gap: 10, flexWrap: "wrap" }}>
           <SegFilter value={stateFilter} onChange={setStateFilter} options={stateOptions}/>
           <select className="input" value={groupFilter} onChange={e => setGroupFilter(e.target.value)} style={{ width: 180 }}>
-            <option value="all">全部分组</option>
+            <option value="all">{tr("allGroups")}</option>
             {groups.map(g => <option key={g.ID} value={g.ID}>{g.Name}</option>)}
           </select>
-          <SearchBox value={search} onChange={setSearch} placeholder="搜索名称 / MAC / IP" width={260}/>
+          <SearchBox value={search} onChange={setSearch} placeholder={tr("searchPh")} width={260}/>
           {/* 只在有筛选时显示，否则没有新信息。 */}
-          {filterActive && <span className="chip cyan">筛出 {filtered.length} / {terminals.length}</span>}
+          {filterActive && <span className="chip cyan">{tr("shown", { n: filtered.length, total: terminals.length })}</span>}
           <div style={{ marginLeft: "auto" }} className="seg">
-            <button className={view === "grid" ? "on" : ""} onClick={() => setView("grid")}>矩阵</button>
-            <button className={view === "table" ? "on" : ""} onClick={() => setView("table")}>列表</button>
+            <button className={view === "grid" ? "on" : ""} onClick={() => setView("grid")}>{tr("viewGrid")}</button>
+            <button className={view === "table" ? "on" : ""} onClick={() => setView("table")}>{tr("viewList")}</button>
           </div>
         </div>
         <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap", borderTop: "1px solid var(--line-soft)", paddingTop: 10 }}>
           {/* 已有 15 秒轮询，手动刷新只留图标按钮，免得让人以为不点就不更新。 */}
-          <button className="btn ghost icon" onClick={() => load()} title="立即刷新" aria-label="立即刷新"><Icons.Refresh size={13}/></button>
-          <span style={{ fontSize: 12, color: "var(--fg-faint)" }}>在线状态由 iSCSI 会话判定 · 每 15 秒自动刷新</span>
+          <button className="btn ghost icon" onClick={() => load()} title={tr("refresh")} aria-label={tr("refresh")}><Icons.Refresh size={13}/></button>
+          <span style={{ fontSize: 12, color: "var(--fg-faint)" }}>{tr("refreshHint")}</span>
           <div style={{ flex: 1 }}/>
           <input ref={fileRef} type="file" accept=".xlsx" style={{ display: "none" }} onChange={e => { const f = e.target.files?.[0]; if (f) doImport(f); e.target.value = ""; }}/>
           <div className="btn-group">
-            <button className="btn" onClick={() => fileRef.current?.click()}><Icons.ArrowDn size={12}/> 导入</button>
-            <button className="btn" onClick={doExport}><Icons.ArrowUp size={12}/> 导出</button>
-            <button className="btn" onClick={doTemplate} title="下载导入用的 xlsx 模板">模板</button>
+            <button className="btn" onClick={() => fileRef.current?.click()}><Icons.ArrowDn size={12}/> {tr("import")}</button>
+            <button className="btn" onClick={doExport}><Icons.ArrowUp size={12}/> {tr("export")}</button>
+            <button className="btn" onClick={doTemplate} title={tr("templateTitle")}>{tr("template")}</button>
           </div>
-          <button className="btn primary" onClick={openAdd}><Icons.Plus size={12}/> 添加终端</button>
+          <button className="btn primary" onClick={openAdd}><Icons.Plus size={12}/> {tr("add")}</button>
         </div>
       </div>
 
@@ -334,27 +346,27 @@ function PageTerminals() {
                 <div key={g.ID} style={{ marginBottom: 22 }}>
                   <div style={{ display: "flex", alignItems: "center", gap: 10, marginBottom: 10 }}>
                     {/* 不转大写：分组名是运维输入的数据，要原样显示。 */}
-                    <span className="row" style={{ fontSize: 13, color: "var(--fg-mute)", fontWeight: 600, cursor: "pointer", gap: 2 }} onClick={() => goto("groups", { groupId: g.ID })} title="查看该分组">{g.Name}<Icons.Chevron size={11}/></span>
-                    <span className="chip">{cells.filter(c => c.State === "online").length} / {cells.length} 在线</span>
+                    <span className="row" style={{ fontSize: 13, color: "var(--fg-mute)", fontWeight: 600, cursor: "pointer", gap: 2 }} onClick={() => goto("groups", { groupId: g.ID })} title={tr("viewGroup")}>{g.Name}<Icons.Chevron size={11}/></span>
+                    <span className="chip">{tr("gridOnline", { online: cells.filter(c => c.State === "online").length, total: cells.length })}</span>
                     <div style={{ flex: 1, height: 1, background: "var(--line-soft)" }}/>
                   </div>
                   <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fill, minmax(150px, 1fr))", gap: 8 }}>
                     {cells.map(t => {
-                      const st = STATE[stateKey(t)];
+                      const status = stateView(stateKey(t));
                       return (
                         <div key={t.ID} className={`tmcell s-${installOf(t) ? "installing" : t.State}`}
                              onClick={(e) => { if (e.shiftKey) toggleSel(t.ID); else openDetail(t); }}
                              style={{ borderColor: detailId === t.ID ? "var(--cyan)" : selectedIds.includes(t.ID) ? "var(--violet)" : undefined,
                                       boxShadow: (detailId === t.ID || selectedIds.includes(t.ID)) ? `0 0 0 1px ${selectedIds.includes(t.ID) ? "var(--violet)" : "var(--cyan)"}` : undefined }}>
                           <div className="tmh">
-                            <span className={`dot ${st.dot}`}/>
+                            <span className={`dot ${status.dot}`}/>
                             <span className="tmname" title={terminalTitle(t)}>{terminalTitle(t)}</span>
-                            {t.IsSuper && <span className="chip violet" style={{ padding: "0 6px" }} title="超管机">SU</span>}
+                            {t.IsSuper && <span className="chip violet" style={{ padding: "0 6px" }} title={tr("superClient")}>SU</span>}
                           </div>
                           <div className="tmip">{t.IP || "—"}</div>
                           <div className="tmfoot">
                             <span>{fmtMac(t.MAC).split(":").slice(-3).join(":")}</span>
-                            <span className="tmstate">{st.t}</span>
+                            <span className="tmstate">{status.label}</span>
                           </div>
                         </div>
                       );
@@ -363,47 +375,47 @@ function PageTerminals() {
                 </div>
               );
             })}
-            {!filtered.length && <div style={{ fontSize: 13, color: "var(--fg-faint)", textAlign: "center", padding: 24 }}>{loading ? "加载中…" : error ? `加载失败：${error}` : "暂无终端"}</div>}
-            <div className="hint" style={{ marginTop: 8 }}>提示：Shift + 点击进行多选 · 单击查看详情</div>
+            {!filtered.length && <div style={{ fontSize: 13, color: "var(--fg-faint)", textAlign: "center", padding: 24 }}>{loading ? tr("loading") : error ? tr("loadFailed", { error }) : tr("empty")}</div>}
+            <div className="hint" style={{ marginTop: 8 }}>{tr("gridHint")}</div>
         </div>
       ) : (
         <div className="card" style={{ padding: 0, overflow: "hidden" }}>
           <table className="t">
             <thead><tr>
               <th style={{ width: 36 }}><input type="checkbox" checked={visible.length > 0 && visible.every(t => selectedIds.includes(t.ID))} onChange={e => e.target.checked ? selectAll() : clearSel()}/></th>
-              <th>终端</th><th>MAC</th><th>IP</th><th>分组</th><th>系统镜像</th>{clustered && <th>节点</th>}<th>状态</th><th>最后心跳</th><th className="t-actions"></th>
+              <th>{tr("colClient")}</th><th>MAC</th><th>IP</th><th>{tr("colGroup")}</th><th>{tr("systemImage")}</th>{clustered && <th>{tr("colNode")}</th>}<th>{tr("status")}</th><th>{tr("heartbeat")}</th><th className="t-actions"></th>
             </tr></thead>
             <tbody>
               {visible.map(t => {
-                const st = STATE[stateKey(t)];
+                const status = stateView(stateKey(t));
                 const locked = installLock(t);
                 return (
                   <tr key={t.ID}>
                     <td><input type="checkbox" checked={selectedIds.includes(t.ID)} onChange={() => toggleSel(t.ID)} onClick={e => e.stopPropagation()}/></td>
                     {/* 不显示 t.ID：它就是 "terminal-" + 旁边一列的 MAC。 */}
-                    <td onClick={() => openDetail(t)} style={{ cursor: "pointer" }} title="查看详情"><div style={{ display: "flex", alignItems: "center", gap: 8 }}>
+                    <td onClick={() => openDetail(t)} style={{ cursor: "pointer" }} title={tr("viewDetail")}><div style={{ display: "flex", alignItems: "center", gap: 8 }}>
                       <span style={{ fontWeight: 600 }}>{terminalTitle(t)}</span>
-                      {t.IsSuper && <span className="chip violet" style={{ padding: "0 6px" }}>超管</span>}
+                      {t.IsSuper && <span className="chip violet" style={{ padding: "0 6px" }}>{tr("superShort")}</span>}
                     </div></td>
                     <td className="mono muted" style={{ fontSize: 12 }}>{fmtMac(t.MAC)}</td>
                     <td className="mono">{t.IP || "—"}</td>
-                    <td className="muted" style={{ cursor: "pointer" }} onClick={() => goto("groups", { groupId: t.GroupID })} title="跳转到该分组">{groupById[t.GroupID]?.Name || "—"}</td>
+                    <td className="muted" style={{ cursor: "pointer" }} onClick={() => goto("groups", { groupId: t.GroupID })} title={tr("gotoGroup")}>{groupById[t.GroupID]?.Name || "—"}</td>
                     <td className="muted">{imageNameOf(t.GroupID)}</td>
                     {clustered && <td className="mono muted" style={{ fontSize: 12 }}>{nodeLabel(t)}</td>}
                     {/* 状态只表示一次：圆点放在状态标签里，不在名称前重复。 */}
-                    <td><span className={`chip ${st.c}`}><span className={`dot ${st.dot}`}/>{st.t}</span></td>
+                    <td><span className={`chip ${status.c}`}><span className={`dot ${status.dot}`}/>{status.label}</span></td>
                     <td className="mono muted" style={{ fontSize: 12 }}>{fmtTime(t.LastHeartbeatAt)}</td>
                     <td className="t-actions"><div>
-                      <button className="btn" style={{ padding: "3px 8px" }} onClick={() => openDetail(t)}>详情</button>
-                      <button className="btn" style={{ padding: "3px 8px" }} disabled={!!locked} title={locked || undefined} onClick={() => openEdit(t)}>编辑</button>
-                      <button className="btn ghost icon danger" disabled={!!locked} onClick={() => deleteOne(t)} title={locked || "删除终端"} aria-label={`删除终端 ${terminalTitle(t)}`}><Icons.Trash size={12}/></button>
+                      <button className="btn" style={{ padding: "3px 8px" }} onClick={() => openDetail(t)}>{tr("details")}</button>
+                      <button className="btn" style={{ padding: "3px 8px" }} disabled={!!locked} title={locked || undefined} onClick={() => openEdit(t)}>{tr("edit")}</button>
+                      <button className="btn ghost icon danger" disabled={!!locked} onClick={() => deleteOne(t)} title={locked || tr("deleteTitle")} aria-label={tr("deleteNamed", { name: terminalTitle(t) })}><Icons.Trash size={12}/></button>
                     </div></td>
                   </tr>
                 );
               })}
               <TableState colSpan={clustered ? 10 : 9} loading={loading && !terminals.length} error={error}
                 empty={!visible.length}
-                hint={terminals.length ? "没有匹配的终端 · 调整筛选或搜索条件" : "暂无终端 · 点右上角「添加终端」登记 MAC"}/>
+                hint={terminals.length ? tr("emptyFilter") : tr("emptyAdd")}/>
             </tbody>
           </table>
           <Pager {...paged.pager}/>
@@ -419,64 +431,64 @@ function PageTerminals() {
 
       {/* 新增 / 编辑 */}
       <Modal open={modal === "add"} onClose={() => !busy && setModal(null)}
-        title="添加终端"
-        footer={<><button className="btn" disabled={busy} onClick={() => setModal(null)}>取消</button><button className="btn primary" disabled={busy} onClick={saveAdd}>{busy ? "保存中…" : "保存"}</button></>}>
-        <Field label="终端名称"><input className="input" style={{ width: "100%" }} value={form.name || ""} onChange={e => setForm({ ...form, name: e.target.value })} placeholder="例如 前台-01"/></Field>
-        <Field label="MAC 地址" required><input className="input mono" style={{ width: "100%" }} value={form.mac || ""} onChange={e => setForm({ ...form, mac: e.target.value })} placeholder="52:54:00:..."/></Field>
-        <Field label="IP 地址" hint="留空由 DHCP 在分组网段内自动分配"><input className="input mono" style={{ width: "100%" }} value={form.ip || ""} onChange={e => setForm({ ...form, ip: e.target.value })} placeholder="192.168.10.x"/></Field>
-        <Field label="所属分组" required>
-          <Select value={form.group_id || ""} onChange={v => setForm({ ...form, group_id: v })} options={groups.length ? groups.map(g => ({ value: g.ID, label: g.Name })) : [{ value: "", label: "无可用分组" }]}/>
+        title={tr("add")}
+        footer={<><button className="btn" disabled={busy} onClick={() => setModal(null)}>{t("common.cancel")}</button><button className="btn primary" disabled={busy} onClick={saveAdd}>{busy ? tr("saving") : tr("save")}</button></>}>
+        <Field label={tr("clientName")}><input className="input" style={{ width: "100%" }} value={form.name || ""} onChange={e => setForm({ ...form, name: e.target.value })} placeholder={tr("namePh")}/></Field>
+        <Field label={tr("mac")} required><input className="input mono" style={{ width: "100%" }} value={form.mac || ""} onChange={e => setForm({ ...form, mac: e.target.value })} placeholder="52:54:00:..."/></Field>
+        <Field label={tr("ip")} hint={tr("ipHintDhcp")}><input className="input mono" style={{ width: "100%" }} value={form.ip || ""} onChange={e => setForm({ ...form, ip: e.target.value })} placeholder="192.168.10.x"/></Field>
+        <Field label={tr("group")} required>
+          <Select value={form.group_id || ""} onChange={v => setForm({ ...form, group_id: v })} options={groups.length ? groups.map(g => ({ value: g.ID, label: g.Name })) : [{ value: "", label: tr("noGroup") }]}/>
         </Field>
       </Modal>
 
       {/* 批量换组 */}
-      <Modal open={modal === "bulk-group"} onClose={() => !busy && setModal(null)} title={`移动 ${selectedIds.length} 台终端到分组`}
-        footer={<><button className="btn" disabled={busy} onClick={() => setModal(null)}>取消</button><button className="btn primary" disabled={busy} onClick={applyBulkGroup}>{busy ? "移动中…" : "应用"}</button></>}>
-        <Field label="目标分组" required hint="移动后按新分组的网络与系统镜像于下次开机生效">
+      <Modal open={modal === "bulk-group"} onClose={() => !busy && setModal(null)} title={tr("moveTitle", { n: selectedIds.length })}
+        footer={<><button className="btn" disabled={busy} onClick={() => setModal(null)}>{t("common.cancel")}</button><button className="btn primary" disabled={busy} onClick={applyBulkGroup}>{busy ? tr("moving") : tr("apply")}</button></>}>
+        <Field label={tr("targetGroup")} required hint={tr("moveHint")}>
           <Select value={form.group_id || ""} onChange={v => setForm({ ...form, group_id: v })} options={groups.map(g => ({ value: g.ID, label: g.Name }))}/>
         </Field>
       </Modal>
 
       {/* 数据盘在线发布 */}
-      <Modal open={modal === "publish"} onClose={() => !busy && setModal(null)} title={`发布数据盘 ${form.mount || ""}`}
-        footer={<><button className="btn" disabled={busy} onClick={() => setModal(null)}>取消</button><button className="btn primary" disabled={busy} onClick={doPublish}>{busy ? "发布中…" : "发布"}</button></>}>
+      <Modal open={modal === "publish"} onClose={() => !busy && setModal(null)} title={tr("publishTitle", { mount: form.mount || "" })}
+        footer={<><button className="btn" disabled={busy} onClick={() => setModal(null)}>{t("common.cancel")}</button><button className="btn primary" disabled={busy} onClick={doPublish}>{busy ? tr("publishing") : tr("publish")}</button></>}>
         <div className="hint" style={{ marginBottom: 10 }}>
-          发布期间该磁盘短暂脱机，无需关机。已开机的客户机下次开机生效。
+          {tr("publishHint")}
         </div>
-        <Field label="还原点名称" required hint={form.written ? `未发布改动 ${fmtCap(form.written)}` : ""}>
-          <input className="input" style={{ width: "100%" }} autoFocus placeholder="例如 2026Q3-游戏更新"
+        <Field label={tr("pointName")} required hint={form.written ? tr("unpublished", { size: fmtCap(form.written) }) : ""}>
+          <input className="input" style={{ width: "100%" }} autoFocus placeholder={tr("pointPh")}
             value={form.publish_name || ""} onChange={e => setForm({ ...form, publish_name: e.target.value })}/>
         </Field>
       </Modal>
 
       {/* 停止超管并存还原点 */}
-      <Modal open={modal === "stopSuper"} onClose={() => !busy && setModal(null)} title="超管停机 · 存还原点"
-        footer={<><button className="btn" disabled={busy} onClick={() => setModal(null)}>取消</button><button className="btn primary" disabled={busy} onClick={doStopSuper}>{busy ? "提交中…" : "保存还原点"}</button></>}>
+      <Modal open={modal === "stopSuper"} onClose={() => !busy && setModal(null)} title={tr("stopTitle")}
+        footer={<><button className="btn" disabled={busy} onClick={() => setModal(null)}>{t("common.cancel")}</button><button className="btn primary" disabled={busy} onClick={doStopSuper}>{busy ? tr("submitting") : tr("savePoint")}</button></>}>
         {(terminals.find(t => t.ID === form.id) || {}).State === "online" && (
           <div className="hint" style={{ marginBottom: 10, color: "var(--amber)" }}>
-            该终端运行中，请先关机再保存。
+            {tr("stopOnline")}
           </div>
         )}
         {/* 一行说会发生什么，一行说会失去什么。 */}
-        <div className="hint" style={{ marginBottom: 4 }}>勾选的磁盘保存为还原点并设为当前点，客户机下次开机生效。保存后该终端仍为超管机。</div>
-        <div className="hint" style={{ marginBottom: 10, color: "var(--amber)" }}>未勾选的磁盘将丢弃本次改动。</div>
+        <div className="hint" style={{ marginBottom: 4 }}>{tr("stopKeep")}</div>
+        <div className="hint" style={{ marginBottom: 10, color: "var(--amber)" }}>{tr("stopDrop")}</div>
         <div className="row" style={{ gap: 8, alignItems: "center", marginBottom: 8 }}>
           <label className="row" style={{ gap: 6, width: 150, fontSize: 13, cursor: "pointer" }}>
-            <input type="checkbox" checked={form.save_system !== false} onChange={e => setForm({ ...form, save_system: e.target.checked })} aria-label="保存系统盘"/>
-            系统盘
+            <input type="checkbox" checked={form.save_system !== false} onChange={e => setForm({ ...form, save_system: e.target.checked })} aria-label={tr("saveSystem")}/>
+            {tr("systemDisk")}
           </label>
-          <input className="input" style={{ flex: 1 }} disabled={form.save_system === false} value={form.reduction_name || ""} onChange={e => setForm({ ...form, reduction_name: e.target.value })} placeholder="2026Q2-update" aria-label="系统盘还原点名称"/>
+          <input className="input" style={{ flex: 1 }} disabled={form.save_system === false} value={form.reduction_name || ""} onChange={e => setForm({ ...form, reduction_name: e.target.value })} placeholder="2026Q2-update" aria-label={tr("systemPointAria")}/>
         </div>
         {(form.disks || []).map(d => {
           const save = form.saves?.[d.ID] || {};
           return (
             <div key={d.ID} className="row" style={{ gap: 8, alignItems: "center", marginBottom: 8 }}>
               <label className="row" style={{ gap: 6, width: 150, fontSize: 13, cursor: "pointer" }}>
-                <input type="checkbox" checked={!!save.on} onChange={e => setDiskSave(d.ID, { on: e.target.checked })} aria-label={`保存数据盘 ${d.MountTarget}`}/>
-                数据盘 {d.MountTarget}
+                <input type="checkbox" checked={!!save.on} onChange={e => setDiskSave(d.ID, { on: e.target.checked })} aria-label={tr("saveData", { mount: d.MountTarget })}/>
+                {tr("dataDiskLabel", { mount: d.MountTarget })}
                 <span className="meta" style={{ overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{images.find(i => i.ID === d.ImageID)?.Name || d.ImageID}</span>
               </label>
-              <input className="input" style={{ flex: 1 }} disabled={!save.on} value={save.name || ""} onChange={e => setDiskSave(d.ID, { name: e.target.value })} placeholder="还原点名称" aria-label={`数据盘 ${d.MountTarget} 还原点名称`}/>
+              <input className="input" style={{ flex: 1 }} disabled={!save.on} value={save.name || ""} onChange={e => setDiskSave(d.ID, { name: e.target.value })} placeholder={tr("pointName")} aria-label={tr("dataPointAria", { mount: d.MountTarget })}/>
             </div>
           );
         })}
@@ -489,28 +501,30 @@ function PageTerminals() {
 
 // 详情和编辑是两个独立弹窗，互不切换，弹窗内容不会在用户眼前整体替换。
 function TerminalModalTitle({ t, installing }) {
-  const st = STATE[installing ? "installing" : stateOf(t)];
+  useTranslation();
+  const status = stateView(installing ? "installing" : stateOf(t));
   return (
     <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
-      <span className={`dot ${st.dot}`}/>
+      <span className={`dot ${status.dot}`}/>
       <span>{terminalTitle(t)}</span>
       {/* 不显示 ID：t.ID 就是 "terminal-" + MAC，弹窗里已有 MAC。 */}
-      {t.IsSuper && <span className="chip violet">超管机</span>}
+      {t.IsSuper && <span className="chip violet">{tr("superClient")}</span>}
     </div>
   );
 }
 
-function TerminalEdit({ t, groups, busy, onClose, onSave }) {
-  const [form, setForm] = useState(terminalForm(t));
+function TerminalEdit({ t: term, groups, busy, onClose, onSave }) {
+  const { t } = useTranslation();
+  const [form, setForm] = useState(terminalForm(term));
   // 只以 ID 为依赖：15 秒后台刷新不能冲掉正在编辑的内容。
-  useEffect(() => { setForm(terminalForm(t)); }, [t.ID]);
+  useEffect(() => { setForm(terminalForm(term)); }, [term.ID]);
 
   // 留空：同组保持原 IP，换组由后端在新组分配。原 IP 不在新组网段内就清空，回到原组再填回。
   const changeGroup = (groupID) => {
     let ip = form.ip;
-    if (!ip?.trim() || ip === t.IP) {
+    if (!ip?.trim() || ip === term.IP) {
       const g = groups.find(x => x.ID === groupID);
-      ip = groupID === t.GroupID || (t.IP && ipInGroupPool(t.IP, g)) ? t.IP : "";
+      ip = groupID === term.GroupID || (term.IP && ipInGroupPool(term.IP, g)) ? term.IP : "";
     }
     setForm({ ...form, group_id: groupID, ip });
   };
@@ -518,32 +532,32 @@ function TerminalEdit({ t, groups, busy, onClose, onSave }) {
   const ipOutOfPool = !!form.ip?.trim() && formGroup && !ipInGroupPool(form.ip, formGroup);
   const ipHint = ipOutOfPool ? (
     <span style={{ color: "var(--amber)" }}>
-      不在「{formGroup.Name}」网段 {formGroup.StartIP} → {ipRangeEnd(formGroup.StartIP, formGroup.ClientMax)} 内，保存会被拒绝
+      {tr("ipOut", { name: formGroup.Name, start: formGroup.StartIP, end: ipRangeEnd(formGroup.StartIP, formGroup.ClientMax) })}
     </span>
-  ) : form.group_id !== t.GroupID
-    ? "留空将在新分组网段内自动分配；填写时需落在该网段内"
-    : "留空保持当前 IP；填写时需落在所属分组网段内";
+  ) : form.group_id !== term.GroupID
+    ? tr("ipNew")
+    : tr("ipSame");
 
   return (
-    <Modal open onClose={() => !busy && onClose()} size="lg" title={<TerminalModalTitle t={t}/>}
+    <Modal open onClose={() => !busy && onClose()} size="lg" title={<TerminalModalTitle t={term}/>}
       footer={<>
-        <button className="btn" disabled={busy} onClick={onClose}>取消</button>
-        <button className="btn primary" disabled={busy} onClick={() => onSave(form)}>{busy ? "保存中…" : "保存"}</button>
+        <button className="btn" disabled={busy} onClick={onClose}>{t("common.cancel")}</button>
+        <button className="btn primary" disabled={busy} onClick={() => onSave(form)}>{busy ? tr("saving") : tr("save")}</button>
       </>}>
-      <Field label="终端名称"><input className="input" style={{ width: "100%" }} value={form.name || ""} onChange={e => setForm({ ...form, name: e.target.value })} placeholder="例如 前台-01"/></Field>
+      <Field label={tr("clientName")}><input className="input" style={{ width: "100%" }} value={form.name || ""} onChange={e => setForm({ ...form, name: e.target.value })} placeholder={tr("namePh")}/></Field>
       <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(220px, 1fr))", gap: 12 }}>
-        <Field label="MAC 地址" required><input className="input mono" style={{ width: "100%" }} value={form.mac || ""} onChange={e => setForm({ ...form, mac: e.target.value })}/></Field>
-        <Field label="IP 地址" hint={ipHint}><input className="input mono" style={{ width: "100%" }} value={form.ip || ""} onChange={e => setForm({ ...form, ip: e.target.value })} placeholder={t.IP || "192.168.10.x"}/></Field>
+        <Field label={tr("mac")} required><input className="input mono" style={{ width: "100%" }} value={form.mac || ""} onChange={e => setForm({ ...form, mac: e.target.value })}/></Field>
+        <Field label={tr("ip")} hint={ipHint}><input className="input mono" style={{ width: "100%" }} value={form.ip || ""} onChange={e => setForm({ ...form, ip: e.target.value })} placeholder={term.IP || "192.168.10.x"}/></Field>
       </div>
-      <Field label="所属分组" required>
+      <Field label={tr("group")} required>
         <Select value={form.group_id || ""} onChange={changeGroup} options={groups.map(g => ({ value: g.ID, label: g.Name }))}/>
       </Field>
-      <Field label="终端类型" helpInline
-        help="超管机用于修改镜像内容，保存的还原点对同组客户机下次开机生效"
-        hint={t.State === "online" ? "终端运行中，关机后可切换" : "同一配置同时只能有一台超管机"}>
+      <Field label={tr("clientType")} helpInline
+        help={tr("typeHelp")}
+        hint={term.State === "online" ? tr("typeOnline") : tr("typeOne")}>
         <div className="seg" style={{ width: "fit-content" }}>
-          <button type="button" disabled={t.State === "online"} className={!form.is_super ? "on" : ""} onClick={() => setForm({ ...form, is_super: false })}>普通终端</button>
-          <button type="button" disabled={t.State === "online"} className={form.is_super ? "on" : ""} onClick={() => setForm({ ...form, is_super: true })}>超管机</button>
+          <button type="button" disabled={term.State === "online"} className={!form.is_super ? "on" : ""} onClick={() => setForm({ ...form, is_super: false })}>{tr("normalClient")}</button>
+          <button type="button" disabled={term.State === "online"} className={form.is_super ? "on" : ""} onClick={() => setForm({ ...form, is_super: true })}>{tr("superClient")}</button>
         </div>
       </Field>
     </Modal>
@@ -551,6 +565,7 @@ function TerminalEdit({ t, groups, busy, onClose, onSave }) {
 }
 
 function TerminalDetail({ t, group, images, imageName, install, onInstallChanged, onClose, onDelete, onSuper, onStopSuper, onPublish }) {
+  useTranslation();
   const modelRes = useResource(() => api.terminalModel(t.ID), [t.ID]);
   const identityRes = useResource(() => api.terminalIdentity(t.ID), [t.ID]);
   usePolling(modelRes.reload, { intervalMs: 5000 });
@@ -560,7 +575,7 @@ function TerminalDetail({ t, group, images, imageName, install, onInstallChanged
   const installID = install?.id || (next?.kind === 'install' ? next.install_id : '');
   const installing = !!installID;
   const [installOpen, setInstallOpen] = useState(false);
-  const st = STATE[installing ? "installing" : stateOf(t)];
+  const status = stateView(installing ? "installing" : stateOf(t));
   const hasWindowsPoint = !t.IsSuper && !['linux', 'super', 'unconfigured'].includes(next?.reason) && !!modelRes.data?.config_id && !!modelRes.data?.reduction_id;
   const maintenanceTarget = ['winpe', 'wait'].includes(next?.kind) && (next.mode === 'adapt' || next.reason === 'pending_adapt');
   const systemImageID = next?.image_id || (maintenanceTarget ? '' : group?.SystemImageID);
@@ -593,66 +608,66 @@ function TerminalDetail({ t, group, images, imageName, install, onInstallChanged
     };
   }, [systemImageID, systemConfigID, next?.reduction_id]);
   const running = t.State === "online";
-  const configLabel = (nameData?.configs || {})[systemConfigID] || (systemConfigID ? '配置名称读取不到' : '—');
+  const configLabel = (nameData?.configs || {})[systemConfigID] || (systemConfigID ? tr("configMissing") : "—");
   const reductionID = next?.reduction_id || (!maintenanceTarget && ((t.IsSuper ? nameData?.latest : nameData?.current) || group?.SystemReductionID));
-  const reductionLabel = (nameData?.reductions || {})[reductionID] || (reductionID ? '还原点名称读取不到' : '—');
+  const reductionLabel = (nameData?.reductions || {})[reductionID] || (reductionID ? tr("pointMissing") : "—");
 
   const locked = running || installing;
 
   return <Modal open onClose={onClose} size="xl" title={<TerminalModalTitle t={t} installing={installing}/>}
       footer={<>
         {/* 机器在跑的时候这些都做不了，直接禁用并说明什么时候能做。 */}
-        {installing ? <span className="hint" style={{ marginRight: "auto" }}>正在安装镜像，安装结束或放弃后可设为超管或删除</span>
-          : running && <span className="hint" style={{ marginRight: "auto" }}>{t.IsSuper ? "终端运行中，关机后可取消超管或保存还原点" : "终端运行中，关机后可设为超管"}</span>}
+        {installing ? <span className="hint" style={{ marginRight: "auto" }}>{tr("installFooter")}</span>
+          : running && <span className="hint" style={{ marginRight: "auto" }}>{t.IsSuper ? tr("runningSuper") : tr("runningNormal")}</span>}
         {t.IsSuper
           ? <>
-              <button className="btn" disabled={locked} onClick={() => onSuper(false)}>取消超管</button>
-              <button className="btn primary" disabled={locked} onClick={onStopSuper}><Icons.Snapshot size={12}/> 关机后存还原点</button>
+              <button className="btn" disabled={locked} onClick={() => onSuper(false)}>{tr("dropSuperTitle")}</button>
+              <button className="btn primary" disabled={locked} onClick={onStopSuper}><Icons.Snapshot size={12}/> {tr("saveAfterShutdown")}</button>
             </>
-          : <button className="btn" disabled={locked} onClick={() => onSuper(true)}>设为超管</button>}
-        <button className="btn danger" disabled={installing} onClick={onDelete}>删除</button>
+          : <button className="btn" disabled={locked} onClick={() => onSuper(true)}>{tr("makeSuper")}</button>}
+        <button className="btn danger" disabled={installing} onClick={onDelete}>{tr("delete")}</button>
       </>}>
         <div style={{ display: "flex", flexDirection: "column", gap: 14 }}>
           {installing && (
             <div className="card" style={{ padding: 10, display: "flex", alignItems: "center", gap: 10, flexWrap: "wrap", background: "var(--cyan-soft)", borderColor: "oklch(0.55 0.1 200 / 0.4)" }}>
-              <span style={{ fontWeight: 600, minWidth: 0, overflowWrap: "anywhere" }}>{install ? `正在用于安装镜像「${install.name}」` : "正在用于 ISO 安装"}</span>
+              <span style={{ fontWeight: 600, minWidth: 0, overflowWrap: "anywhere" }}>{install ? tr("installingImage", { name: install.name }) : tr("installingIso")}</span>
               {install && <InstallationPhase session={install}/>}
-              {install?.message && <span className="meta" style={{ minWidth: 0, overflowWrap: "anywhere" }}>{install.message}</span>}
-              <button className="btn" style={{ marginLeft: "auto" }} onClick={() => setInstallOpen(true)}>查看安装</button>
+              {install?.message && <span className="meta" style={{ minWidth: 0, overflowWrap: "anywhere" }}>{textFromCode(install.message_code, install.message_args, install.message)}</span>}
+              <button className="btn" style={{ marginLeft: "auto" }} onClick={() => setInstallOpen(true)}>{tr("viewInstall")}</button>
             </div>
           )}
           <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(240px, 1fr))", gap: 14 }}>
-            <DetailSection title="基础信息" icon={<Icons.Monitor size={12}/>}>
-              <DetailKV k="终端名称" v={terminalTitle(t)}/>
-              <DetailKV k="MAC 地址" v={fmtMac(t.MAC)}/>
-              <DetailKV k="IP 地址" v={t.IP || "—"}/>
-              <DetailKV k="状态" v={st.t}/>
-              <DetailKV k="最后心跳" v={fmtTime(t.LastHeartbeatAt)}/>
+            <DetailSection title={tr("basic")} icon={<Icons.Monitor size={12}/>}>
+              <DetailKV k={tr("clientName")} v={terminalTitle(t)}/>
+              <DetailKV k={tr("mac")} v={fmtMac(t.MAC)}/>
+              <DetailKV k={tr("ip")} v={t.IP || "—"}/>
+              <DetailKV k={tr("status")} v={status.label}/>
+              <DetailKV k={tr("heartbeat")} v={fmtTime(t.LastHeartbeatAt)}/>
             </DetailSection>
-            <DetailSection title="分组网络" icon={<Icons.Network size={12}/>}>
-              <DetailKV k="所属分组" v={group?.Name || "—"}/>
-              <DetailKV k="IP 范围" v={group ? `${group.StartIP} → ${ipRangeEnd(group.StartIP, group.ClientMax)}` : "—"}/>
-              <DetailKV k="网关" v={group?.Gateway || "—"}/>
-              <DetailKV k="子网掩码" v={group?.Netmask || "—"}/>
+            <DetailSection title={tr("network")} icon={<Icons.Network size={12}/>}>
+              <DetailKV k={tr("group")} v={group?.Name || "—"}/>
+              <DetailKV k={tr("ipRange")} v={group ? `${group.StartIP} → ${ipRangeEnd(group.StartIP, group.ClientMax)}` : "—"}/>
+              <DetailKV k={tr("gateway")} v={group?.Gateway || "—"}/>
+              <DetailKV k={tr("netmask")} v={group?.Netmask || "—"}/>
               <DetailKV k="DNS" v={group ? [group.DNS1, group.DNS2].filter(Boolean).join(" / ") || "—" : "—"}/>
             </DetailSection>
           </div>
-          <DetailSection title="系统盘" icon={<Icons.Layers size={12}/>}>
-            {installing && <div className="hint" style={{ marginBottom: 4 }}>安装期间开机不使用分组的系统盘；下面是安装结束后恢复使用的系统盘。</div>}
-            <DetailKV k={maintenanceTarget ? '适配目标镜像' : '系统镜像'} v={images.find(i => i.ID === systemImageID)?.Name || (maintenanceTarget ? '目标名称读取不到' : imageName || '—')}/>
-            <DetailKV k="启动配置" v={configLabel}/>
-            <DetailKV k="默认还原点" v={reductionLabel}/>
+          <DetailSection title={tr("systemDisk")} icon={<Icons.Layers size={12}/>}>
+            {installing && <div className="hint" style={{ marginBottom: 4 }}>{tr("installDiskHint")}</div>}
+            <DetailKV k={maintenanceTarget ? tr("adaptImage") : tr("systemImage")} v={images.find(i => i.ID === systemImageID)?.Name || (maintenanceTarget ? tr("nameMissing") : imageName || "—")}/>
+            <DetailKV k={tr("bootConfig")} v={configLabel}/>
+            <DetailKV k={tr("defaultPoint")} v={reductionLabel}/>
             <TerminalModelInfo t={t} modelRes={modelRes} identityRes={identityRes} hasWindowsPoint={hasWindowsPoint} maintenanceTarget={maintenanceTarget}/>
           </DetailSection>
-          <DetailSection title="数据盘" icon={<Icons.Disk size={12}/>}>
-            {t.IsSuper && <div className="hint" style={{ marginBottom: 8 }}>数据盘可在线发布，无需关机。发布期间该磁盘短暂脱机，客户机下次开机生效。</div>}
+          <DetailSection title={tr("dataDisks")} icon={<Icons.Disk size={12}/>}>
+            {t.IsSuper && <div className="hint" style={{ marginBottom: 8 }}>{tr("dataPublishHint")}</div>}
             <div style={{ background: "var(--bg-0)", border: "1px solid var(--line-soft)", borderRadius: 6, overflow: "hidden" }}>
               <table className="t" style={{ margin: 0 }}>
-                <thead><tr><th>挂载目标</th>{t.IsSuper ? <><th>用途</th><th>当前发布点</th><th>未发布改动</th><th/></> : <><th>镜像</th><th>配置</th></>}</tr></thead>
+                <thead><tr><th>{tr("colMount")}</th>{t.IsSuper ? <><th>{tr("colUse")}</th><th>{tr("colPublished")}</th><th>{tr("colUnpublished")}</th><th/></> : <><th>{tr("colDiskImage")}</th><th>{tr("colConfig")}</th></>}</tr></thead>
                 <tbody>
                   {t.IsSuper ? superDisks.map(d => {
                     // 不能发布时说清是哪种情况，而不是只给个灰按钮。
-                    const why = !d.ready ? "开机后可发布" : (d.written > 0 ? null : "无改动");
+                    const why = !d.ready ? tr("publishAfterBoot") : (d.written > 0 ? null : tr("noChanges"));
                     return (
                       <tr key={d.disk_id}>
                         <td className="mono" style={{ fontWeight: 600 }}>{d.mount_target}</td>
@@ -660,7 +675,7 @@ function TerminalDetail({ t, group, images, imageName, install, onInstallChanged
                         <td className="muted">{d.current_name || "—"}</td>
                         <td className={why ? "muted" : "mono"}>{why || fmtCap(d.written)}</td>
                         <td style={{ textAlign: "right" }}>
-                          <button className="btn" style={{ padding: "3px 8px" }} disabled={!!why} onClick={() => onPublish(d)}>保存并发布</button>
+                          <button className="btn" style={{ padding: "3px 8px" }} disabled={!!why} onClick={() => onPublish(d)}>{tr("savePublish")}</button>
                         </td>
                       </tr>
                     );
@@ -671,7 +686,7 @@ function TerminalDetail({ t, group, images, imageName, install, onInstallChanged
                       <td className="mono muted" style={{ fontSize: 12 }}>{d.ConfigID}</td>
                     </tr>
                   ))}
-                  {!(t.IsSuper ? superDisks : disks).length && <tr><td colSpan={5} style={{ textAlign: "center", padding: 14, color: "var(--fg-faint)", fontSize: 12 }}>{disksLoading ? "加载中…" : "暂无数据盘"}</td></tr>}
+                  {!(t.IsSuper ? superDisks : disks).length && <tr><td colSpan={5} style={{ textAlign: "center", padding: 14, color: "var(--fg-faint)", fontSize: 12 }}>{disksLoading ? tr("loading") : tr("emptyDisks")}</td></tr>}
                 </tbody>
               </table>
             </div>
@@ -682,44 +697,31 @@ function TerminalDetail({ t, group, images, imageName, install, onInstallChanged
 }
 
 // 与安装服务按阶段下发的开机脚本一一对应。
-const INSTALL_NEXT_BOOT = {
-  preparing: '服务器正在准备安装资源，准备好后再开机。',
-  waiting: '进入 ISO 安装程序，系统装到服务器新建的安装盘。',
-  installing: '安装进行中，请勿重启；中途重启不会回到安装程序，需在安装详情里处理。',
-  initializing: '从新装好的系统盘启动，完成首次初始化。',
-  installed: '等待安装保存完成，此时开机不会启动任何系统。',
-  saving: '等待安装保存完成，此时开机不会启动任何系统。',
-  verifying: '启动新镜像做开机验证，验证成功后发布镜像。',
-  cancelling: '正在清理安装资源，此时开机不会启动任何系统。',
-  failed: '安装失败，开机不会启动任何系统；请在安装详情里重试或放弃。',
-};
+const INSTALL_BOOT_REASONS = ["preparing", "waiting", "installing", "initializing", "installed", "saving", "verifying", "cancelling", "failed"];
 
 function nextBootText(next) {
-  if (next?.kind === 'install') return INSTALL_NEXT_BOOT[next.reason] || '正在 ISO 安装，开机按安装进度处理。';
-  if (next?.kind === 'wait') return next.reason === 'finalizing'
-    ? '等待服务器保存适配结果；任务成功后再开机验证 Windows。'
-    : '服务器正在准备维护任务，请等待准备完成后再开机。';
-  if (next?.kind === 'winpe') {
-    if (next.state === 'booted') return '已进入维护环境，请等待处理完成并自动关机；任务成功后再开机验证 Windows。';
-    if (next.reason === 'automatic_identity') return '首次开机会进入维护环境完成启动准备；自动关机且任务成功后，再开机验证 Windows。';
-    if (next.mode === 'probe' || next.reason === 'pending_probe') return '开机进入维护环境进行启动网卡检测，完成后自动关机。';
-    return next.mode === 'adapt' || next.reason === 'pending_adapt'
-      ? '开机进入维护环境做完整适配，完成后自动关机；任务成功后再开机验证 Windows。'
-      : '开机进入维护环境完成客户机启动准备，完成后自动关机；任务成功后再开机验证 Windows。';
+  if (next?.kind === "install") return tr(`next.install.${INSTALL_BOOT_REASONS.includes(next.reason) ? next.reason : "other"}`);
+  if (next?.kind === "wait") return tr(next.reason === "finalizing" ? "next.wait.finalizing" : "next.wait.preparing");
+  if (next?.kind === "winpe") {
+    if (next.state === "booted") return tr("next.winpe.booted");
+    if (next.reason === "automatic_identity") return tr("next.winpe.identity");
+    if (next.mode === "probe" || next.reason === "pending_probe") return tr("next.winpe.probe");
+    return tr(next.mode === "adapt" || next.reason === "pending_adapt" ? "next.winpe.adapt" : "next.winpe.prep");
   }
-  if (next?.kind === 'system') {
-    if (next.reason === 'unverified') return '尝试启动 Windows。';
-    if (next.reason === 'linux') return '直接启动 Linux。';
-    if (next.reason === 'automatic_template') return '自动生成网卡配置后启动 Windows。';
-    if (next.reason === 'super') return '启动超管环境，使用最新可用还原点。';
-    return '直接启动 Windows。';
+  if (next?.kind === "system") {
+    if (next.reason === "unverified") return tr("next.system.unverified");
+    if (next.reason === "linux") return tr("next.system.linux");
+    if (next.reason === "automatic_template") return tr("next.system.template");
+    if (next.reason === "super") return tr("next.system.super");
+    return tr("next.system.direct");
   }
-  if (next?.reason === 'unconfigured') return '尚未配置启动系统，请检查分组的系统镜像与配置。';
-  if (next?.reason === 'unverified') return '尚未确认该机型在当前还原点上的开机情况，请查看机型记录。';
-  return '下一次启动行为尚未确认，请刷新启动信息。';
+  if (next?.reason === "unconfigured") return tr("next.unconfigured");
+  if (next?.reason === "unverified") return tr("next.unverified");
+  return tr("next.unknown");
 }
 
 function TerminalModelInfo({ t, modelRes, identityRes, hasWindowsPoint, maintenanceTarget }) {
+  useTranslation();
   const store = useStore();
   const model = modelRes.data;
   const next = identityRes.data?.next_boot;
@@ -728,12 +730,12 @@ function TerminalModelInfo({ t, modelRes, identityRes, hasWindowsPoint, maintena
     && !(next?.config_id && model?.config_id && next.config_id !== model.config_id)
     && !(next?.reduction_id && model?.reduction_id && next.reduction_id !== model.reduction_id);
   // 只说本机在当前点上的开机结果；适配记录、沿用记录都不代表本机开过机。
-  const evidence = model?.boot_verified_at ? '本机已开机成功'
-    : model?.failure ? ({ windows: '上次未收到 Windows 成功回报', template: '网卡模板两次没进系统', sanhook: '上次连接系统盘失败', sanboot: '上次引导系统盘失败', boot_mode: '启动模式与镜像不匹配' }[model.failure.stage] || '上次启动失败')
-    : '本机在当前还原点上还没有开机成功的回报';
+  const evidence = model?.boot_verified_at ? tr("evidence.ok")
+    : model?.failure ? tr(`evidence.${["windows", "template", "sanhook", "sanboot", "boot_mode"].includes(model.failure.stage) ? model.failure.stage : "fail"}`)
+    : tr("evidence.waiting");
   return <>
-    <DetailKV k="机型" v={modelRes.error ? <span role="alert" className="row" style={{ flexWrap: 'wrap', justifyContent: 'flex-end' }}>{modelRes.error} <button className="btn" onClick={modelRes.reload}>重试机型</button></span> : model?.profile_id ? <span className="row" style={{ flexWrap: 'wrap', justifyContent: 'flex-end', fontFamily: 'var(--font-ui)' }}><span>{model.profile_name}</span>{samePoint && <span className="meta" title={model.failure ? `${model.failure.code || ''} ${fmtTime(model.failure.at)}` : undefined}>{evidence}</span>}{hasWindowsPoint && model.status === 'failed' && <button className="btn primary" disabled={maintenance || identityRes.loading || !!identityRes.error} title={maintenance ? '已有维护任务，请等待任务结束' : undefined} onClick={() => store.goto('models', { filterProfileId: model.profile_id, filterProfileName: model.profile_name, sourceConfigId: model.config_id, sourceTerminalId: t.ID })}>完整适配</button>}</span> : modelRes.loading ? '读取中…' : '首次开机后自动识别'}/>
-    <DetailKV k="预计下次启动" v={identityRes.error ? <span role="alert" className="row" style={{ flexWrap: 'wrap', justifyContent: 'flex-end' }}>读取失败：{identityRes.error} <button className="btn" onClick={identityRes.reload}>重试启动信息</button></span> : <span className="row" style={{ fontFamily: 'var(--font-ui)', flexWrap: 'wrap', justifyContent: 'flex-end' }}><span>{identityRes.loading ? '读取中…' : nextBootText(next)}</span>{next?.task_id && <button className="btn ghost" onClick={() => store.goto('tasks', { taskId: next.task_id })}>查看任务</button>}</span>}/>
+    <DetailKV k={tr("model")} v={modelRes.error ? <span role="alert" className="row" style={{ flexWrap: 'wrap', justifyContent: 'flex-end' }}>{modelRes.error} <button className="btn" onClick={modelRes.reload}>{tr("retryModel")}</button></span> : model?.profile_id ? <span className="row" style={{ flexWrap: 'wrap', justifyContent: 'flex-end', fontFamily: 'var(--font-ui)' }}><span>{model.profile_name}</span>{samePoint && <span className="meta" title={model.failure ? `${model.failure.code || ''} ${fmtTime(model.failure.at)}` : undefined}>{evidence}</span>}{hasWindowsPoint && model.status === 'failed' && <button className="btn primary" disabled={maintenance || identityRes.loading || !!identityRes.error} title={maintenance ? tr("maintenanceBusy") : undefined} onClick={() => store.goto('models', { filterProfileId: model.profile_id, filterProfileName: model.profile_name, sourceConfigId: model.config_id, sourceTerminalId: t.ID })}>{tr("fullAdapt")}</button>}</span> : modelRes.loading ? tr("reading") : tr("modelLater")}/>
+    <DetailKV k={tr("nextBoot")} v={identityRes.error ? <span role="alert" className="row" style={{ flexWrap: 'wrap', justifyContent: 'flex-end' }}>{tr("readFailed", { error: identityRes.error })} <button className="btn" onClick={identityRes.reload}>{tr("retryBoot")}</button></span> : <span className="row" style={{ fontFamily: 'var(--font-ui)', flexWrap: 'wrap', justifyContent: 'flex-end' }}><span>{identityRes.loading ? tr("reading") : nextBootText(next)}</span>{next?.task_id && <button className="btn ghost" onClick={() => store.goto('tasks', { taskId: next.task_id })}>{tr("viewTask")}</button>}</span>}/>
   </>;
 }
 

@@ -14,9 +14,9 @@ import (
 )
 
 var (
-	ErrServiceNotFound = errs.NotFound("服务不存在")
-	ErrServiceReadOnly = errs.Conflict("该服务为只读")
-	ErrServiceAction   = errs.Invalid("服务操作无效")
+	ErrServiceNotFound = errs.Tag(errs.NotFound("服务不存在"), "apiErr.ac7e51a533", nil)
+	ErrServiceReadOnly = errs.Tag(errs.Conflict("该服务为只读"), "apiErr.db01ce98ce", nil)
+	ErrServiceAction   = errs.Tag(errs.Invalid("服务操作无效"), "apiErr.c6baf7873f", nil)
 )
 
 // systemdClient 是这里用到的 systemd.Client 子集，便于测试替身。
@@ -72,7 +72,9 @@ type ServiceItem struct {
 	Expected string `json:"expected"`
 	OK       bool   `json:"ok"`
 	// Detail 解释看似异常其实正常的状态；需要大量解释的状态通常本就不该展示。
-	Detail string `json:"detail"`
+	// DetailCode 是这句说明的翻译键，Detail 仍是中文原文。
+	Detail     string `json:"detail"`
+	DetailCode string `json:"detail_code,omitempty"`
 	// Capability 见 ManagedUnit.Capability；Provided 表示本节点是否提供该能力，
 	// 备机不提供 DHCP 既不是故障也不是运行中。
 	Capability string `json:"capability"`
@@ -141,7 +143,7 @@ func (s ServiceService) ListServices(ctx context.Context) (ServiceListResult, er
 		if item.Capability == "" {
 			item.Capability = u.Label
 		}
-		item.Expected, item.OK, item.Detail = judge(u, item, s.role())
+		item.Expected, item.OK, item.Detail, item.DetailCode = judge(u, item, s.role())
 		item.Provided = providedHere(u, item, s.role())
 		items = append(items, item)
 	}
@@ -169,26 +171,26 @@ func (s ServiceService) role() string {
 
 // judge 判断服务「此处是否应运行、实际是否如此」。只看 active 在两种常见情况下是错的：
 // 备机不能跑 DHCP，oneshot 单元本就退出。
-func judge(u ManagedUnit, item ServiceItem, role string) (expected string, ok bool, detail string) {
+func judge(u ManagedUnit, item ServiceItem, role string) (expected string, ok bool, detail, detailCode string) {
 	switch {
 	case u.OneShot:
 		// 单元自身状态无意义，看能力是否在；没有探针时只作展示。
 		if u.Probe == nil {
-			return "ready", true, ""
+			return "ready", true, "", ""
 		}
 		if u.Probe() {
-			return "ready", true, ""
+			return "ready", true, "", ""
 		}
-		return "ready", false, "内核态缺失：客户机无法连接磁盘"
+		return "ready", false, "内核态缺失：客户机无法连接磁盘", "service.detail.kernel"
 	case u.ActiveOnly && role == "standby":
 		if item.Status == "running" {
-			return "stopped", false, "备机不应提供该服务，会与主机争抢客户机"
+			return "stopped", false, "备机不应提供该服务，会与主机争抢客户机", "service.detail.standby"
 		}
-		return "stopped", true, ""
+		return "stopped", true, "", ""
 	case item.Status == "not-installed":
-		return "running", false, "未安装"
+		return "running", false, "未安装", "service.detail.notInstalled"
 	default:
-		return "running", item.Status == "running", ""
+		return "running", item.Status == "running", "", ""
 	}
 }
 

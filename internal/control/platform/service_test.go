@@ -6,6 +6,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/tianwei/diskless/internal/control/errs"
 	"github.com/tianwei/diskless/internal/systemd"
 )
 
@@ -163,8 +164,14 @@ func TestListServicesJudgesAgainstTheExpectedStateForTheRole(t *testing.T) {
 		svc := ServiceService{Client: fake, Units: units, Role: func() string { return "active" }}
 		res, _ := svc.ListServices(ctx)
 		for _, i := range res.Items {
-			if i.Key == "iscsi" && i.OK {
+			if i.Key != "iscsi" {
+				continue
+			}
+			if i.OK {
 				t.Error("the unit exited AND the capability is gone — that is a fault")
+			}
+			if i.Detail != "内核态缺失：客户机无法连接磁盘" || i.DetailCode != "service.detail.kernel" {
+				t.Errorf("detail=%q code=%q", i.Detail, i.DetailCode)
 			}
 		}
 	})
@@ -229,4 +236,11 @@ func TestListServicesSpeaksInCapabilities(t *testing.T) {
 			}
 		}
 	})
+}
+
+func TestNodeErrorExposesClusterErrorCode(t *testing.T) {
+	err := &nodeError{status: "502 Bad Gateway"}
+	if code, args := errs.Code(err); code != "cluster.nodeNoResponse" || args["status"] != "502 Bad Gateway" {
+		t.Fatalf("nodeError code=%q args=%+v", code, args)
+	}
 }

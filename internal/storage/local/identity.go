@@ -10,6 +10,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/tianwei/diskless/internal/control/errs"
 	"github.com/tianwei/diskless/internal/storage"
 	"github.com/tianwei/diskless/internal/winreg"
 )
@@ -48,7 +49,7 @@ func (a *Agent) CreateIdentityLayer(ctx context.Context, req storage.IdentityLay
 	}
 	if req.Background {
 		if last, ok := a.provisionedAt.Load(storage.NormalizeMAC(req.MAC)); ok && time.Since(last.(time.Time)) < 90*time.Second {
-			return fmt.Errorf("客户机 %s 刚开始启动，请稍后重建身份层", req.MAC)
+			return errs.Tag(fmt.Errorf("客户机 %s 刚开始启动，请稍后重建身份层", req.MAC), "apiErr.f7bfefdd20", map[string]string{"a0": fmt.Sprintf("%s", req.MAC)})
 		}
 	}
 	if a.exporter != nil {
@@ -58,10 +59,11 @@ func (a *Agent) CreateIdentityLayer(ctx context.Context, req storage.IdentityLay
 		}
 		for _, mac := range macs {
 			if strings.EqualFold(storage.NormalizeMAC(mac), storage.NormalizeMAC(req.MAC)) {
-				return fmt.Errorf("请关闭客户机 %s 后重建身份层", req.MAC)
+				return errs.Tag(fmt.Errorf("请关闭客户机 %s 后重建身份层", req.MAC), "apiErr.723e1b1319", map[string]string{"a0": fmt.Sprintf("%s", req.MAC)})
 			}
 		}
 	}
+
 	// CLIENT clones may depend on old @ready. They belong to this offline MAC and are removed before the identity layer.
 	datasets, err := a.zfs.ListDatasets(ctx)
 	if err != nil {
@@ -140,7 +142,7 @@ func (a *Agent) DeleteIdentityLayer(ctx context.Context, mac string) error {
 		}
 		for _, active := range sessions {
 			if storage.NormalizeMAC(active) == storage.NormalizeMAC(mac) {
-				return fmt.Errorf("请先关闭客户机 %s，再清理旧节点身份层", mac)
+				return errs.Tag(fmt.Errorf("请先关闭客户机 %s，再清理旧节点身份层", mac), "apiErr.a20da4c16c", map[string]string{"a0": fmt.Sprintf("%s", mac)})
 			}
 		}
 	}
@@ -212,7 +214,7 @@ func (a *Agent) releaseIdentityLayer(ctx context.Context, mac string, gone []str
 		return false, nil
 	}
 	if last, ok := a.provisionedAt.Load(mac); ok && time.Since(last.(time.Time)) < 90*time.Second {
-		return false, fmt.Errorf("请等客户机 %s 本轮开机准备完成后再重试：身份层仍在使用 %s", mac, origin)
+		return false, errs.Tag(fmt.Errorf("请等客户机 %s 本轮开机准备完成后再重试：身份层仍在使用 %s", mac, origin), "apiErr.6620220392", map[string]string{"a0": fmt.Sprintf("%s", mac), "a1": fmt.Sprintf("%s", origin)})
 	}
 	sessions, err := a.ActiveClientMACs(ctx)
 	if err != nil {
@@ -220,7 +222,7 @@ func (a *Agent) releaseIdentityLayer(ctx context.Context, mac string, gone []str
 	}
 	for _, active := range sessions {
 		if storage.NormalizeMAC(active) == mac {
-			return false, fmt.Errorf("请先关闭客户机 %s 再重试：身份层仍在使用 %s", mac, origin)
+			return false, errs.Tag(fmt.Errorf("请先关闭客户机 %s 再重试：身份层仍在使用 %s", mac, origin), "apiErr.1f0f87f724", map[string]string{"a0": fmt.Sprintf("%s", mac), "a1": fmt.Sprintf("%s", origin)})
 		}
 	}
 	datasets, err := a.zfs.ListDatasets(ctx)
@@ -230,7 +232,7 @@ func (a *Agent) releaseIdentityLayer(ctx context.Context, mac string, gone []str
 	for _, other := range datasets {
 		carrier := storage.Classify(datasetName(other))
 		if strings.HasPrefix(other, dataset+"/") || other != dataset && storage.NormalizeMAC(carrier.MAC) == mac {
-			return false, fmt.Errorf("请先关闭客户机 %s 并结束相关任务 %s 再重试：身份层仍在使用 %s", mac, other, origin)
+			return false, errs.Tag(fmt.Errorf("请先关闭客户机 %s 并结束相关任务 %s 再重试：身份层仍在使用 %s", mac, other, origin), "apiErr.e91664e3c2", map[string]string{"a0": fmt.Sprintf("%s", mac), "a1": fmt.Sprintf("%s", other), "a2": fmt.Sprintf("%s", origin)})
 		}
 	}
 	dependents, err := a.zfs.ListDependentClones(ctx, dataset)
@@ -238,8 +240,9 @@ func (a *Agent) releaseIdentityLayer(ctx context.Context, mac string, gone []str
 		return false, err
 	}
 	if len(dependents) > 0 {
-		return false, fmt.Errorf("请先核对客户机 %s 身份层的派生对象 %s，再重试清理来源 %s", mac, strings.Join(dependents, "、"), origin)
+		return false, errs.Tag(fmt.Errorf("请先核对客户机 %s 身份层的派生对象 %s，再重试清理来源 %s", mac, strings.Join(dependents, "、"), origin), "apiErr.69d8e56111", map[string]string{"a0": fmt.Sprintf("%s", mac), "a1": fmt.Sprintf("%s", strings.Join(dependents, "、")), "a2": fmt.Sprintf("%s", origin)})
 	}
+
 	// Do not tear down targets or dependent clones: they may belong to a different lifecycle.
 	if err := a.zfs.Destroy(ctx, dataset); err != nil {
 		return false, err
@@ -273,21 +276,21 @@ func (a *Agent) identitySources(sources []string) ([]string, error) {
 	for _, source := range sources {
 		dataset, snap, hasSnap := strings.Cut(source, "@")
 		if hasSnap && (!identitySourcePart.MatchString(snap) || snap == "." || snap == "..") {
-			return nil, fmt.Errorf("身份层清理来源无效：%s", source)
+			return nil, errs.Tag(fmt.Errorf("身份层清理来源无效：%s", source), "apiErr.ca4e3abcc4", map[string]string{"a0": fmt.Sprintf("%s", source)})
 		}
 		parts := strings.Split(dataset, "/")
 		for _, part := range parts {
 			if !identitySourcePart.MatchString(part) || part == "." || part == ".." {
-				return nil, fmt.Errorf("身份层清理来源无效：%s", source)
+				return nil, errs.Tag(fmt.Errorf("身份层清理来源无效：%s", source), "apiErr.ca4e3abcc4", map[string]string{"a0": fmt.Sprintf("%s", source)})
 			}
 		}
 		if len(parts) == 1 {
 			if dataset == a.zfs.PoolName() || storage.Classify(dataset).Kind != storage.CarrierEntity || storage.ReservedCatalogueChild(dataset) {
-				return nil, fmt.Errorf("身份层清理来源不是配置或还原点：%s", source)
+				return nil, errs.Tag(fmt.Errorf("身份层清理来源不是配置或还原点：%s", source), "apiErr.29df287726", map[string]string{"a0": fmt.Sprintf("%s", source)})
 			}
 			dataset = a.zfs.Dataset(dataset)
 		} else if parts[0] != a.zfs.PoolName() || !identitySourceRoot(parts) {
-			return nil, fmt.Errorf("身份层清理来源不在本节点目录或指定旧副本中：%s", source)
+			return nil, errs.Tag(fmt.Errorf("身份层清理来源不在本节点目录或指定旧副本中：%s", source), "apiErr.8ce4817b9e", map[string]string{"a0": fmt.Sprintf("%s", source)})
 		}
 		if hasSnap {
 			dataset += "@" + snap

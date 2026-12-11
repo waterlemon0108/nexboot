@@ -50,7 +50,6 @@ func TestUpgradeFromPublicSchema47PreservesExistingData(t *testing.T) {
 	 INSERT INTO system_settings(id,import_dir,client_iface,data_pool) VALUES('default','/tank/imports','ens33','tank');`); err != nil {
 		t.Fatal(err)
 	}
-	old := New(db, "sqlite3")
 	now := time.Date(2026, 10, 1, 0, 0, 0, 0, time.UTC)
 	finished := now.Add(time.Minute)
 	legacyTypes := []domain.TaskType{
@@ -69,7 +68,13 @@ func TestUpgradeFromPublicSchema47PreservesExistingData(t *testing.T) {
 		if i == 0 {
 			task.Status, task.FinishedAt = domain.TaskStatusRunning, nil
 		}
-		if err := old.Tasks().Create(ctx, task); err != nil {
+		// 47 版还没有 message_code 这些列，不能用现在的仓储写入。升级后这些列是空字符串。
+		var finished any
+		if task.FinishedAt != nil {
+			finished = task.FinishedAt.UTC().Format(time.RFC3339Nano)
+		}
+		if _, err := db.Exec(`INSERT INTO tasks (id, type, target_ref, status, progress, message, result, error, created_at, finished_at, node) VALUES (?,?,?,?,?,?,?,?,?,?,?)`,
+			task.ID, string(task.Type), task.TargetRef, string(task.Status), task.Progress, task.Message, task.Result, task.Error, task.CreatedAt.UTC().Format(time.RFC3339Nano), finished, task.Node); err != nil {
 			t.Fatalf("seed legacy task %s: %v", typ, err)
 		}
 		wantTasks = append(wantTasks, task)

@@ -3,6 +3,7 @@ import { render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { api } from '../lib/api.js';
+import i18n from '../i18n.js';
 import { StoreProvider } from './store.jsx';
 import { ConfirmProvider } from './overlay.jsx';
 import { HACard, StandbyBanner } from './ha.jsx';
@@ -157,6 +158,16 @@ describe('HACard', () => {
     expect(screen.getAllByText(/192\.168\.50\.10/).length).toBeGreaterThan(0);
     expect(screen.queryByRole('button', { name: /计划切换/ })).toBeNull();
   });
+
+  it('计划切换和目录同步跟着语言走', async () => {
+    await i18n.changeLanguage('en');
+    stubApi({ getHA: async () => HA_ACTIVE, getReplication: async () => REPL });
+    wrap(<HACard/>);
+    expect(await screen.findByRole('button', { name: 'Planned switch' })).toBeTruthy();
+    expect(screen.queryByRole('button', { name: '计划切换' })).toBeNull();
+    expect(screen.getByText(/Directory sync/)).toBeTruthy();
+    expect(screen.queryByText(/目录同步/)).toBeNull();
+  });
 });
 
 // 单机节点从这里建集群；已配对的节点不提供该入口。
@@ -236,5 +247,33 @@ describe('StandbyBanner', () => {
     wrap(<StandbyBanner/>);
     await waitFor(() => expect(screen.getByText(/正在接任/)).toBeTruthy());
     expect(screen.getByText(/追平目录/)).toBeTruthy();
+  });
+
+  it('英文模式下持有虚 IP 的接任提示与拒绝原因按翻译码渲染英文', async () => {
+    await i18n.changeLanguage('en');
+    try {
+      stubApi({
+        getHA: async () => ({
+          ...HA_STANDBY,
+          holds_vip: true,
+          takeover: {
+            phase: 'catching-up',
+            reason: '正在从节点 node-a追平目录，追平后接任（最多 3 分钟）',
+            reason_code: 'ha.takeover.catchingUp',
+            reason_args: {
+              who: '节点 node-a',
+              who_code: 'errPhrase.peerNode',
+              who_args: JSON.stringify({ id: 'node-a' }),
+              minutes: '3',
+            },
+          },
+        }),
+      });
+      wrap(<StandbyBanner/>);
+      expect(await screen.findByText(/node-a/)).toBeTruthy();
+      expect(screen.queryByText(/追平目录/)).toBeNull();
+    } finally {
+      await i18n.changeLanguage('zh-CN');
+    }
   });
 });

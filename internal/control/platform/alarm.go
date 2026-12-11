@@ -13,17 +13,19 @@ import (
 	"github.com/tianwei/diskless/internal/store"
 )
 
-var ErrAlarmNotFound = errs.NotFound("告警不存在")
+var ErrAlarmNotFound = errs.Tag(errs.NotFound("告警不存在"), "apiErr.5bfbc0f304", nil)
 
 // AlarmCondition 是规则评估得出的一条当前未通过的检查。
 type AlarmCondition struct {
-	Key       string
-	Severity  string // info | warn | error
-	Type      string
-	Resource  string
-	Threshold string
-	Value     string
-	Message   string
+	Key         string
+	Severity    string // info | warn | error
+	Type        string
+	Resource    string
+	Threshold   string
+	Value       string
+	Message     string
+	MessageCode string
+	MessageArgs map[string]string
 }
 
 // AlarmRule 评估一个健康领域并返回当前未通过的条件。返回错误表示未知，
@@ -129,6 +131,8 @@ func (s AlarmService) reconcile(ctx context.Context, source string, conds []Alar
 			existing.Threshold = c.Threshold
 			existing.Value = c.Value
 			existing.Message = c.Message
+			existing.MessageCode = c.MessageCode
+			existing.MessageArgs = c.MessageArgs
 			existing.UpdatedAt = now
 			if err := s.Store.Alarms().Update(ctx, existing); err != nil {
 				return err
@@ -136,18 +140,20 @@ func (s AlarmService) reconcile(ctx context.Context, source string, conds []Alar
 			continue
 		}
 		alarm := domain.Alarm{
-			ID:        "al-" + randID(),
-			AlarmKey:  c.Key,
-			Severity:  c.Severity,
-			Type:      c.Type,
-			Source:    source,
-			Resource:  c.Resource,
-			Threshold: c.Threshold,
-			Value:     c.Value,
-			Status:    "active",
-			Message:   c.Message,
-			CreatedAt: now,
-			UpdatedAt: now,
+			ID:          "al-" + randID(),
+			AlarmKey:    c.Key,
+			Severity:    c.Severity,
+			Type:        c.Type,
+			Source:      source,
+			Resource:    c.Resource,
+			Threshold:   c.Threshold,
+			Value:       c.Value,
+			Status:      "active",
+			Message:     c.Message,
+			MessageCode: c.MessageCode,
+			MessageArgs: c.MessageArgs,
+			CreatedAt:   now,
+			UpdatedAt:   now,
 		}
 		if err := s.Store.Alarms().Create(ctx, alarm); err != nil {
 			return err

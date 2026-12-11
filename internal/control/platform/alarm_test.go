@@ -85,6 +85,35 @@ func TestAlarmReconcileLifecycle(t *testing.T) {
 	}
 }
 
+func TestAlarmMessageCodeRoundTrip(t *testing.T) {
+	st := newAlarmStore(t)
+	ctx := context.Background()
+	svc := AlarmService{Store: st, Rules: []AlarmRule{{
+		Source: "pool",
+		Eval: func(context.Context) ([]AlarmCondition, error) {
+			return []AlarmCondition{{
+				Key: "pool-cap:tank", Severity: "warn", Type: "存储池将满", Resource: "tank", Value: "88%",
+				Message: "存储池 tank 容量偏高", MessageCode: "alarm.pool.capacity_high",
+				MessageArgs: map[string]string{"pool": "tank"},
+			}}, nil
+		},
+	}}}
+	svc.evaluate(ctx)
+	res, err := svc.List(ctx, AlarmQuery{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := res.Items[0].Alarm
+	if got.MessageCode != "alarm.pool.capacity_high" || got.MessageArgs["pool"] != "tank" || got.Message != "存储池 tank 容量偏高" {
+		t.Fatalf("code round trip: %#v", got)
+	}
+	svc.evaluate(ctx)
+	res, _ = svc.List(ctx, AlarmQuery{})
+	if res.Items[0].MessageCode != "alarm.pool.capacity_high" || res.Items[0].MessageArgs["pool"] != "tank" {
+		t.Fatalf("update dropped code: %#v", res.Items[0].Alarm)
+	}
+}
+
 func TestAlarmRuleErrorLeavesAlarmsUntouched(t *testing.T) {
 	st := newAlarmStore(t)
 	ctx := context.Background()

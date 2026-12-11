@@ -5,6 +5,13 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log/slog"
+	"os"
+	"path/filepath"
+	"strings"
+	"sync"
+	"time"
+
 	"github.com/tianwei/diskless/internal/control/errs"
 	"github.com/tianwei/diskless/internal/control/pe"
 	"github.com/tianwei/diskless/internal/control/place"
@@ -12,17 +19,11 @@ import (
 	"github.com/tianwei/diskless/internal/storage"
 	"github.com/tianwei/diskless/internal/store"
 	"github.com/tianwei/diskless/internal/winreg"
-	"log/slog"
-	"os"
-	"path/filepath"
-	"strings"
-	"sync"
-	"time"
 )
 
 var ErrCaptureStarted = errors.New("terminal identity capture started")
 
-var ErrAdaptationRequired = errors.New("需要 WinPE 完整机型适配")
+var ErrAdaptationRequired = errs.Tag(errors.New("需要 WinPE 完整机型适配"), "apiErr.0523a0f56a", nil)
 
 type Service struct {
 	Store   store.Store
@@ -117,7 +118,7 @@ func (s *Service) StartCapture(ctx context.Context, id string) (pe.StartResult, 
 		return pe.StartResult{}, err
 	}
 	if t.State == domain.TerminalStateOnline || t.IsSuper {
-		return pe.StartResult{}, errs.Conflict("请先关闭客户机「" + t.Name + "」并退出超管模式后重新取证")
+		return pe.StartResult{}, errs.Tag(errs.Conflict("请先关闭客户机「"+t.Name+"」并退出超管模式后重新取证"), "apiErr.b6aff21817", map[string]string{"a0": fmt.Sprintf("%s", t.Name)})
 	}
 	g, err := s.Store.Groups().Get(ctx, t.GroupID)
 	if err != nil {
@@ -156,13 +157,13 @@ func (s *Service) StartCapture(ctx context.Context, id string) (pe.StartResult, 
 	}
 	if driverSession != "" {
 		if err := s.copyDriverFiles(ctx, driverSession, res.SessionID); err != nil {
-			_ = s.PE.Fail(ctx, res.SessionID, "准备客户机网卡取证驱动失败："+err.Error())
+			_ = s.PE.FailCoded(ctx, res.SessionID, "准备客户机网卡取证驱动失败："+err.Error(), "taskErr.pe.identityDriver", errs.ErrArgs("detail", err))
 			return pe.StartResult{}, err
 		}
 	}
 	packs, err := s.PE.StageUploadedDriver(ctx, "PCI\\VEN_"+profile.NICVendor+"&DEV_"+profile.NICDevice, filepath.Join(filesDir, "pe-sessions", res.SessionID, "drivers"))
 	if err != nil {
-		_ = s.PE.Fail(ctx, res.SessionID, "准备客户机网卡取证驱动失败："+err.Error())
+		_ = s.PE.FailCoded(ctx, res.SessionID, "准备客户机网卡取证驱动失败："+err.Error(), "taskErr.pe.identityDriver", errs.ErrArgs("detail", err))
 		return pe.StartResult{}, err
 	}
 	sess, err := s.Store.PESessions().Get(ctx, res.SessionID)
@@ -172,7 +173,7 @@ func (s *Service) StartCapture(ctx context.Context, id string) (pe.StartResult, 
 		err = s.Store.PESessions().Update(ctx, sess)
 	}
 	if err != nil {
-		_ = s.PE.Fail(ctx, res.SessionID, "记录客户机网卡取证驱动失败："+err.Error())
+		_ = s.PE.FailCoded(ctx, res.SessionID, "记录客户机网卡取证驱动失败："+err.Error(), "taskErr.pe.identityRecord", errs.ErrArgs("detail", err))
 		return pe.StartResult{}, err
 	}
 	return res, nil
@@ -211,7 +212,7 @@ func (s *Service) OnDone(ctx context.Context, sess domain.PESession, result pe.P
 	}
 	var nic pe.NICIdentity
 	if err := json.Unmarshal(result.Data, &nic); err != nil || nic.InstanceID == "" {
-		return errs.Invalid("客户机未回报网卡设备实例，请重新取证")
+		return errs.Tag(errs.Invalid("客户机未回报网卡设备实例，请重新取证"), "apiErr.cf98c28657", nil)
 	}
 	t, err := s.Store.Terminals().Get(ctx, sess.TerminalID)
 	if err != nil {
@@ -223,7 +224,7 @@ func (s *Service) OnDone(ctx context.Context, sess domain.PESession, result pe.P
 	}
 	want := "PCI\\VEN_" + p.NICVendor + "&DEV_" + p.NICDevice
 	if !strings.HasPrefix(strings.ToUpper(nic.InstanceID), strings.ToUpper(want)) {
-		return errs.Invalid("客户机回报的网卡与当前机型不一致，请重新开机采集机型")
+		return errs.Tag(errs.Invalid("客户机回报的网卡与当前机型不一致，请重新开机采集机型"), "apiErr.3829aa71a7", nil)
 	}
 	v := domain.TerminalIdentity{ID: t.ID, TerminalID: t.ID, ProfileID: t.HardwareProfileID, InstanceID: nic.InstanceID, Source: "captured", UpdatedAt: time.Now().UTC()}
 	return s.put(ctx, &v)
@@ -351,7 +352,10 @@ func (s *Service) prepareTemplate(ctx context.Context, t domain.Terminal, config
 	case "blocked":
 		err := s.adaptationRequired(ctx, t, configID, reductionID)
 		if plan.Cause != nil {
-			err = fmt.Errorf("%w：%v", err, plan.Cause)
+			args := map[string]string{}
+			errs.EmbedArg(args, "a0", err)
+			errs.EmbedArg(args, "a1", plan.Cause)
+			err = errs.Tag(fmt.Errorf("%w：%v", err, plan.Cause), "apiErr.231eeecf28", args)
 		}
 		s.FailureAlarm(ctx, t, err)
 		return false, err
@@ -413,7 +417,11 @@ func (s *Service) prepareTemplate(ctx context.Context, t domain.Terminal, config
 	}
 	// 远端暂态错误仍可由 BootService 回退一次；最终本机未准备好身份时不能导出裸原点。
 	if err != nil && (winreg.IsGenerationFailure(err) || agent == storage.ClientHostAgent(s.Storage)) {
-		err = fmt.Errorf("%w：%v", s.adaptationRequired(ctx, t, configID, reductionID), err)
+		reqErr := s.adaptationRequired(ctx, t, configID, reductionID)
+		args := map[string]string{}
+		errs.EmbedArg(args, "a0", reqErr)
+		errs.EmbedArg(args, "a1", err)
+		err = errs.Tag(fmt.Errorf("%w：%v", reqErr, err), "apiErr.231eeecf28", args)
 		s.FailureAlarm(ctx, t, err)
 	}
 	if err != nil || !ready || background {
@@ -456,7 +464,7 @@ func (s *Service) buildLayer(ctx context.Context, t domain.Terminal, v *domain.T
 				found = true
 				if old, ok := p.Agent.(storage.IdentityHostAgent); ok {
 					if err := old.DeleteIdentityLayer(ctx, t.MAC); err != nil {
-						s.FailureAlarm(ctx, t, fmt.Errorf("旧节点身份层未清理：%w", err))
+						s.FailureAlarm(ctx, t, errs.Tag(fmt.Errorf("旧节点身份层未清理：%w", err), "apiErr.88835fb540", errs.ErrArgs("a0", err)))
 						return true, nil
 					}
 				}
@@ -561,7 +569,9 @@ func (s *Service) FailureAlarm(ctx context.Context, t domain.Terminal, err error
 		model = p.Name
 	}
 	message := fmt.Sprintf("请先关闭客户机「%s」（%s），再到「机型」页处理机型「%s」；身份层未能完成，请检查驱动并按提示取证或适配：%s", t.Name, t.MAC, model, err.Error())
-	a := domain.Alarm{ID: id, AlarmKey: id, Source: "image", Resource: t.ID, Status: "active", Type: "机型适配", Severity: "warn", Message: message, CreatedAt: now, UpdatedAt: now}
+	alarmArgs := map[string]string{"name": t.Name, "mac": t.MAC, "model": model}
+	errs.EmbedArg(alarmArgs, "error", err)
+	a := domain.Alarm{ID: id, AlarmKey: id, Source: "image", Resource: t.ID, Status: "active", Type: "机型适配", Severity: "warn", Message: message, MessageCode: "alarm.identity.failed", MessageArgs: alarmArgs, CreatedAt: now, UpdatedAt: now}
 	if existing, e := s.Store.Alarms().Get(ctx, id); e == nil {
 		a.CreatedAt = existing.CreatedAt
 		_ = s.Store.Alarms().Update(ctx, a)
@@ -579,5 +589,7 @@ func (s *Service) adaptationRequired(ctx context.Context, t domain.Terminal, con
 	if r, err := s.Store.Reductions().Get(ctx, reductionID); err == nil {
 		point = r.Name + "（" + r.ID + "）"
 	}
-	return fmt.Errorf("请先关闭客户机「%s」（%s），再到机型页为机型「%s」、配置「%s」、还原点「%s」执行完整适配；已停止普通启动：%w", t.Name, t.MAC, model, configID, point, ErrAdaptationRequired)
+	args := map[string]string{"a0": t.Name, "a1": t.MAC, "a2": model, "a3": configID, "a4": point}
+	errs.EmbedArg(args, "a5", ErrAdaptationRequired)
+	return errs.Tag(fmt.Errorf("请先关闭客户机「%s」（%s），再到机型页为机型「%s」、配置「%s」、还原点「%s」执行完整适配；已停止普通启动：%w", t.Name, t.MAC, model, configID, point, ErrAdaptationRequired), "apiErr.78d19e3469", args)
 }

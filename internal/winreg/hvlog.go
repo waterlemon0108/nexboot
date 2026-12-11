@@ -6,6 +6,8 @@ import (
 	"fmt"
 	"math/bits"
 	"sort"
+
+	"github.com/tianwei/diskless/internal/control/errs"
 )
 
 // 注册表事务日志回放，按 regf 格式规范（Suhanov, "Windows registry file format specification"）：
@@ -32,10 +34,10 @@ type ReplayResult struct {
 // HiveDirty 报告主文件基块是否需要恢复（两个序号不等）；基块无效时返回错误。
 func HiveDirty(primary []byte) (bool, error) {
 	if len(primary) < baseBlockSize || string(primary[:4]) != "regf" {
-		return false, fmt.Errorf("Windows注册表文件头无效")
+		return false, errs.Tag(fmt.Errorf("Windows注册表文件头无效"), "apiErr.cdd3bbd448", nil)
 	}
 	if checksum(primary) != binary.LittleEndian.Uint32(primary[508:]) {
-		return false, fmt.Errorf("Windows注册表文件头校验和错误，无法从事务日志恢复")
+		return false, errs.Tag(fmt.Errorf("Windows注册表文件头校验和错误，无法从事务日志恢复"), "apiErr.e41a6c94a3", nil)
 	}
 	return binary.LittleEndian.Uint32(primary[4:]) != binary.LittleEndian.Uint32(primary[8:]), nil
 }
@@ -69,7 +71,7 @@ func ReplayLogs(primary []byte, logs ...[]byte) ([]byte, ReplayResult, error) {
 			return out, res, nil
 		}
 	}
-	return nil, ReplayResult{}, fmt.Errorf("没有可用于恢复的注册表事务日志")
+	return nil, ReplayResult{}, errs.Tag(fmt.Errorf("没有可用于恢复的注册表事务日志"), "apiErr.6d87bf7d5f", nil)
 }
 
 // logType 返回有效日志基块的文件类型（1/2 旧格式，6 新格式）；无效返回 0。
@@ -188,7 +190,7 @@ func replayHvLE(primary []byte, logs [][]byte) ([]byte, ReplayResult, error) {
 		}
 	}
 	if last == nil {
-		return nil, ReplayResult{}, fmt.Errorf("注册表事务日志中没有可接续的日志项")
+		return nil, ReplayResult{}, errs.Tag(fmt.Errorf("注册表事务日志中没有可接续的日志项"), "apiErr.60ea88c5a5", nil)
 	}
 	out = out[:baseBlockSize+int(last.bins)]
 	binary.LittleEndian.PutUint32(out[40:], last.bins)
@@ -200,17 +202,17 @@ func replayHvLE(primary []byte, logs [][]byte) ([]byte, ReplayResult, error) {
 // replayDIRT 应用一个旧格式日志：基块时间戳必须与主文件一致，脏页按位图顺序依次存放。
 func replayDIRT(primary, l []byte) ([]byte, ReplayResult, error) {
 	if !bytes.Equal(l[12:20], primary[12:20]) {
-		return nil, ReplayResult{}, fmt.Errorf("事务日志与注册表文件不匹配")
+		return nil, ReplayResult{}, errs.Tag(fmt.Errorf("事务日志与注册表文件不匹配"), "apiErr.5b2fe2d0c1", nil)
 	}
 	bins := binary.LittleEndian.Uint32(l[40:])
 	if bins == 0 || bins%hiveBinAlign != 0 || bins > maxHiveBins {
-		return nil, ReplayResult{}, fmt.Errorf("事务日志的数据区大小无效")
+		return nil, ReplayResult{}, errs.Tag(fmt.Errorf("事务日志的数据区大小无效"), "apiErr.bff8af6189", nil)
 	}
 	pages := int(bins / logSector)
 	vector := logSector
 	bitmapEnd := vector + 4 + (pages+7)/8
 	if len(l) < bitmapEnd || string(l[vector:vector+4]) != "DIRT" {
-		return nil, ReplayResult{}, fmt.Errorf("事务日志缺少脏页位图")
+		return nil, ReplayResult{}, errs.Tag(fmt.Errorf("事务日志缺少脏页位图"), "apiErr.a2b302a933", nil)
 	}
 	bitmap := l[vector+4 : bitmapEnd]
 	data := (bitmapEnd + logSector - 1) / logSector * logSector
@@ -224,7 +226,7 @@ func replayDIRT(primary, l []byte) ([]byte, ReplayResult, error) {
 			continue
 		}
 		if data+logSector > len(l) {
-			return nil, ReplayResult{}, fmt.Errorf("事务日志的脏页不完整")
+			return nil, ReplayResult{}, errs.Tag(fmt.Errorf("事务日志的脏页不完整"), "apiErr.39486c44f0", nil)
 		}
 		copy(out[baseBlockSize+bit*logSector:], l[data:data+logSector])
 		data += logSector

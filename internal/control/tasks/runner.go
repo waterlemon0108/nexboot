@@ -2,6 +2,7 @@ package tasks
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"sync/atomic"
 	"time"
@@ -65,6 +66,8 @@ func (r Runner) Create(ctx context.Context, typ domain.TaskType, target string) 
 func (r Runner) Finish(ctx context.Context, st store.Store, task domain.Task, result string) error {
 	task.Status = domain.TaskStatusSuccess
 	task.Error = ""
+	task.ErrorCode = ""
+	task.ErrorArgs = nil
 	task.Progress = 100
 	task.Result = result
 	finished := r.now()
@@ -79,10 +82,30 @@ func (r Runner) Fail(ctx context.Context, task domain.Task, cause error) error {
 		task = stored
 	}
 	task.Status = domain.TaskStatusFailed
-	task.Error = zfs.OperatorMessage(cause)
+	applyTaskError(&task, cause)
 	finished := r.now()
 	task.FinishedAt = &finished
 	return r.Store.Tasks().Update(ctx, task)
+}
+
+func applyTaskError(task *domain.Task, cause error) {
+	task.Error = zfs.OperatorMessage(cause)
+	task.ErrorCode = ""
+	task.ErrorArgs = nil
+	if detail, ok := zfs.OperatorDetail(cause); ok {
+		task.Error = detail.Message
+		task.ErrorCode = detail.Code
+		task.ErrorArgs = detail.Args
+		return
+	}
+	var coded interface {
+		ErrorCode() string
+		ErrorArgs() map[string]string
+	}
+	if errors.As(cause, &coded) && coded.ErrorCode() != "" {
+		task.ErrorCode = coded.ErrorCode()
+		task.ErrorArgs = coded.ErrorArgs()
+	}
 }
 
 func (r Runner) now() time.Time {

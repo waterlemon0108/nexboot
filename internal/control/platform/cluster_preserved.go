@@ -8,6 +8,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/tianwei/diskless/internal/control/errs"
 	"github.com/tianwei/diskless/internal/storage"
 	"github.com/tianwei/diskless/internal/store"
 )
@@ -19,6 +20,8 @@ type PreservedCopyView struct {
 	IsSelf    bool                    `json:"is_self"`
 	Reachable bool                    `json:"reachable"`
 	Error     string                  `json:"error,omitempty"`
+	ErrorCode string                  `json:"error_code,omitempty"`
+	ErrorArgs map[string]string       `json:"error_args,omitempty"`
 	Copies    []storage.PreservedCopy `json:"copies"`
 }
 
@@ -65,6 +68,7 @@ func (c ClusterPreserved) List(ctx context.Context) (ClusterPreservedResult, err
 				view.Copies, view.Reachable = copies, true
 			} else {
 				view.Error = err.Error()
+				view.ErrorCode, view.ErrorArgs = errs.Code(err)
 			}
 			out[i] = view
 			continue
@@ -72,6 +76,7 @@ func (c ClusterPreserved) List(ctx context.Context) (ClusterPreservedResult, err
 		out[i] = view
 		if srv.APIURL == "" {
 			out[i].Error = "节点地址未知"
+			out[i].ErrorCode = "cluster.nodeUnknown"
 			continue
 		}
 		wg.Add(1)
@@ -82,6 +87,7 @@ func (c ClusterPreserved) List(ctx context.Context) (ClusterPreservedResult, err
 			copies, err := fetch(nctx, apiURL)
 			if err != nil {
 				out[idx].Error = err.Error()
+				out[idx].ErrorCode, out[idx].ErrorArgs = errs.Code(err)
 				return
 			}
 			out[idx].Copies, out[idx].Reachable = copies, true

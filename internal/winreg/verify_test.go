@@ -9,6 +9,8 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/tianwei/diskless/internal/control/errs"
 )
 
 // Exercise the actual merge/readback boundary without requiring a Windows hive or hivex installation.
@@ -68,8 +70,12 @@ fi
 }
 
 func TestGenerationFailureDistinguishesInputErrorsFromTransientIO(t *testing.T) {
-	if err := ApplyGenerated(context.Background(), t.TempDir(), "missing", GenerateSpec{}); !IsGenerationFailure(err) {
-		t.Fatalf("invalid input was not classified: %v", err)
+	genErr := ApplyGenerated(context.Background(), t.TempDir(), "missing", GenerateSpec{})
+	if !IsGenerationFailure(genErr) {
+		t.Fatalf("invalid input was not classified: %v", genErr)
+	}
+	if code, args := errs.Code(genErr); code != "apiErr.e4f2490d77" || args["a0_code"] == "" {
+		t.Fatalf("outer generationFailure must preserve inner code: code=%q args=%#v", code, args)
 	}
 	for _, err := range []error{context.Canceled, context.DeadlineExceeded, os.ErrPermission, skipTemplate("missing driver"), fmt.Errorf("remote: %s", InstancePresentPrefix)} {
 		if IsGenerationFailure(err) {

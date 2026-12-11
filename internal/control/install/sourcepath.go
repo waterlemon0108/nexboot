@@ -19,14 +19,38 @@ func storedSourcePath(ctx context.Context, filesDir func(context.Context) (strin
 	if err != nil || root == "" {
 		return abs
 	}
-	if r, err := filepath.EvalSymlinks(root); err == nil {
-		root = r
+	// 先按调用方给出的路径比。macOS 上临时目录常是 /var → /private/var 的符号链接，
+	// 只拿解析后的根去比，文件库内的路径会被当成库外而留下绝对路径。
+	if rel, ok := relativeWithin(root, abs); ok {
+		return rel
 	}
-	rel, err := filepath.Rel(root, abs)
-	if err != nil || rel == "." || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) || filepath.IsAbs(rel) {
+	resolved, err := filepath.EvalSymlinks(root)
+	if err == nil && resolved != root {
+		if rel, ok := relativeWithin(resolved, abs); ok {
+			return rel
+		}
+	}
+	resolvedAbs, err := filepath.EvalSymlinks(abs)
+	if err != nil {
 		return abs
 	}
-	return rel
+	if rel, ok := relativeWithin(root, resolvedAbs); ok {
+		return rel
+	}
+	if resolved != "" && resolved != root {
+		if rel, ok := relativeWithin(resolved, resolvedAbs); ok {
+			return rel
+		}
+	}
+	return abs
+}
+
+func relativeWithin(root, target string) (string, bool) {
+	rel, err := filepath.Rel(root, target)
+	if err != nil || rel == "." || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) || filepath.IsAbs(rel) {
+		return "", false
+	}
+	return rel, true
 }
 
 // resolveSourcePath 把会话里的路径换成本机绝对路径。

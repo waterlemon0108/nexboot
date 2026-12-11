@@ -23,9 +23,9 @@ for attempt in range(12):
                 pass
             for key in pathlib.Path('/etc/ssh').glob('ssh_host_*'):
                 key.unlink()
-            body.update(phase='installed',message='Ubuntu 首次启动成功，等待关机保存镜像')
+            body.update(phase='installed',message='Ubuntu 首次启动成功，等待关机保存镜像',message_code='install.report.ubuntuFirstBoot')
         elif phase=='verifying' and boot.get('boot_id'):
-            body.update(phase='verified',boot_id=boot['boot_id'],message='Ubuntu 普通无盘启动回报成功')
+            body.update(phase='verified',boot_id=boot['boot_id'],message='Ubuntu 普通无盘启动回报成功',message_code='install.report.ubuntuVerified')
         else:
             break
         request=urllib.request.Request(BASE+'report',data=json.dumps(body).encode(),headers={'Content-Type':'application/json'},method='POST')

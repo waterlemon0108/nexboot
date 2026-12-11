@@ -65,7 +65,8 @@ func BootFailureAlarmRule(st store.Store, now func() time.Time) AlarmRule {
 				name = t.MAC
 			}
 			conds = append(conds, AlarmCondition{Key: "computed:" + t.MAC, Severity: "warn", Type: "网卡身份待确认", Resource: name,
-				Message: fmt.Sprintf("客户机「%s」当前网卡身份来自计算，本次开机后很快断开；若未进入 Windows，请到客户机详情点「重新取证」，随后再开机", name)})
+				Message:     fmt.Sprintf("客户机「%s」当前网卡身份来自计算，本次开机后很快断开；若未进入 Windows，请到客户机详情点「重新取证」，随后再开机", name),
+				MessageCode: "alarm.boot.computed", MessageArgs: map[string]string{"name": name}})
 		}
 		for _, f := range failures {
 			t, ok := byMAC[f.MAC]
@@ -94,12 +95,14 @@ func BootFailureAlarmRule(st store.Store, now func() time.Time) AlarmRule {
 				severity, kind = "warn", "启动待确认"
 			}
 			conds = append(conds, AlarmCondition{
-				Key:      "boot:" + f.MAC,
-				Severity: severity,
-				Type:     kind,
-				Resource: name,
-				Value:    f.Stage,
-				Message:  bootFailureMessage(name, img, f) + "（记录时间：" + clock(f.At) + "）",
+				Key:         "boot:" + f.MAC,
+				Severity:    severity,
+				Type:        kind,
+				Resource:    name,
+				Value:       f.Stage,
+				Message:     bootFailureMessage(name, img, f) + "（记录时间：" + clock(f.At) + "）",
+				MessageCode: bootFailureCode(f),
+				MessageArgs: bootFailureArgs(name, img, f),
 			})
 		}
 		return conds, nil
@@ -125,6 +128,32 @@ func resolvedMissingReport(t domain.Terminal, f domain.BootFailure, now time.Tim
 		return false
 	}
 	return end.Sub(from) >= bootedAfter
+}
+
+func bootFailureCode(f domain.BootFailure) string {
+	switch f.Stage {
+	case domain.BootStageWindows:
+		return "alarm.boot.windows"
+	case domain.BootStageBootMode:
+		return "alarm.boot.mode"
+	case domain.BootStageSanhook:
+		return "alarm.boot.iscsi"
+	default:
+		return "alarm.boot.disk"
+	}
+}
+
+func bootFailureArgs(name, image string, f domain.BootFailure) map[string]string {
+	fw, other := "UEFI", "BIOS"
+	if f.Platform == "pcbios" {
+		fw, other = "BIOS", "UEFI"
+	}
+	code, raw := "", ""
+	if f.Code != "" {
+		code = "，错误码 " + f.Code
+		raw = " " + f.Code
+	}
+	return map[string]string{"name": name, "image": image, "code": code, "raw": raw, "time": clock(f.At), "firmware": fw, "other": other}
 }
 
 func bootFailureMessage(name, image string, f domain.BootFailure) string {

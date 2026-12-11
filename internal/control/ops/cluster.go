@@ -8,13 +8,14 @@ import (
 	"net/url"
 	"time"
 
+	"strings"
+
 	"github.com/tianwei/diskless/internal/control/errs"
 	"github.com/tianwei/diskless/internal/control/place"
 	"github.com/tianwei/diskless/internal/domain"
 	"github.com/tianwei/diskless/internal/ha"
 	"github.com/tianwei/diskless/internal/storage"
 	"github.com/tianwei/diskless/internal/store"
-	"strings"
 )
 
 // ClusterRegistry 是集群成员管理的主机侧，处理 /internal/cluster/register。
@@ -35,12 +36,11 @@ type ClusterRegistry struct {
 // 两种情况拒绝：节点名下还有池或客户机（记录会悬空），以及移除本机。
 func (r ClusterRegistry) Forget(ctx context.Context, nodeID string) error {
 	if nodeID == "" {
-		return errs.Invalid("要移除哪个节点？")
+		return errs.Tag(errs.Invalid("要移除哪个节点？"), "apiErr.338a5488bf", nil)
 	}
 	if nodeID == r.SelfNodeID {
 		// 用 errs.Conflict 而不是裸 error，否则 API 回 500 并丢掉原文。
-		return errs.Conflict("不能移除本机：正在处理这个请求的就是它。" +
-			"请到集群里另一台机器上操作，或先把本机退位")
+		return errs.Tag(errs.Conflict("不能移除本机：正在处理这个请求的就是它。"+"请到集群里另一台机器上操作，或先把本机退位"), "apiErr.6b51156746", nil)
 	}
 	if _, err := r.Store.Servers().Get(ctx, nodeID); err != nil {
 		return err
@@ -68,8 +68,7 @@ func (r ClusterRegistry) Forget(ctx context.Context, nodeID string) error {
 	}
 	for _, t := range terminals {
 		if t.StorageServerID != nil && *t.StorageServerID == nodeID {
-			return errs.Conflict(fmt.Sprintf("还有客户机的盘落在节点 %s 上（例如 %s）。"+
-				"请先让它们改投其它节点（关机后重新开机即可）再移除", nodeID, t.MAC))
+			return errs.Tag(errs.Conflict(fmt.Sprintf("还有客户机的盘落在节点 %s 上（例如 %s）。"+"请先让它们改投其它节点（关机后重新开机即可）再移除", nodeID, t.MAC)), "apiErr.f35174aa84", map[string]string{"a0": fmt.Sprintf("%s", nodeID), "a1": fmt.Sprintf("%s", t.MAC)})
 		}
 	}
 	if r.Logger != nil {
@@ -81,8 +80,7 @@ func (r ClusterRegistry) Forget(ctx context.Context, nodeID string) error {
 // refuseUnlessNodeHasNoPools 在节点报告没有池时清掉它的池记录，否则（含问不到）拒绝。
 func (r ClusterRegistry) refuseUnlessNodeHasNoPools(ctx context.Context, nodeID string, owned []domain.Pool) error {
 	refuse := func() error {
-		return errs.Conflict(fmt.Sprintf("节点 %s 名下还有存储池 %s，移除后这些池的记录会悬空。"+
-			"请先销毁或转移它的池", nodeID, owned[0].Name))
+		return errs.Tag(errs.Conflict(fmt.Sprintf("节点 %s 名下还有存储池 %s，移除后这些池的记录会悬空。"+"请先销毁或转移它的池", nodeID, owned[0].Name)), "apiErr.9c63f0ca5b", map[string]string{"a0": fmt.Sprintf("%s", nodeID), "a1": fmt.Sprintf("%s", owned[0].Name)})
 	}
 	if r.LivePools == nil {
 		return refuse()
@@ -149,10 +147,7 @@ func (r ClusterRegistry) Register(ctx context.Context, n ha.NodeInfo) error {
 	// 仍新鲜时有别的地址来注册，视为身份冲突而不是改地址。
 	if existing.APIURL != "" && existing.APIURL != n.APIURL &&
 		existing.LastSeenAt != nil && now.Sub(*existing.LastSeenAt) <= place.Freshness {
-		return fmt.Errorf("节点身份冲突：%s 与 %s 上报了同一个节点标识 %s，"+
-			"通常是从同一个系统模板克隆出来的机器共用了 /etc/machine-id。"+
-			"请在新机器上执行 rm -f /etc/machine-id && systemd-machine-id-setup 后重启服务",
-			existing.APIURL, n.APIURL, n.NodeID)
+		return errs.Tag(fmt.Errorf("节点身份冲突：%s 与 %s 上报了同一个节点标识 %s，"+"通常是从同一个系统模板克隆出来的机器共用了 /etc/machine-id。"+"请在新机器上执行 rm -f /etc/machine-id && systemd-machine-id-setup 后重启服务", existing.APIURL, n.APIURL, n.NodeID), "apiErr.e72090f7c9", map[string]string{"a0": fmt.Sprintf("%s", existing.APIURL), "a1": fmt.Sprintf("%s", n.APIURL), "a2": fmt.Sprintf("%s", n.NodeID)})
 	}
 	existing.IP = hostOf(n.APIURL)
 	existing.PortalIP = n.PortalIP
@@ -261,9 +256,7 @@ func (r ClusterRegistry) refuseAddressInsideAGroup(ctx context.Context, n ha.Nod
 			if !groupRangeContains(g, addr) {
 				continue
 			}
-			return errs.Conflict(fmt.Sprintf(
-				"节点地址 %s 落在分组「%s」的客户机区间（%s 起 %d 个）内：这个地址迟早会被发给某台客户机，届时该节点会从网络上消失。请先改分组区间或换一个节点地址",
-				candidate, g.Name, g.StartIP, g.ClientMax))
+			return errs.Tag(errs.Conflict(fmt.Sprintf("节点地址 %s 落在分组「%s」的客户机区间（%s 起 %d 个）内：这个地址迟早会被发给某台客户机，届时该节点会从网络上消失。请先改分组区间或换一个节点地址", candidate, g.Name, g.StartIP, g.ClientMax)), "apiErr.e50ce08bb5", map[string]string{"a0": fmt.Sprintf("%s", candidate), "a1": fmt.Sprintf("%s", g.Name), "a2": fmt.Sprintf("%s", g.StartIP), "a3": fmt.Sprintf("%d", g.ClientMax)})
 		}
 	}
 	return nil

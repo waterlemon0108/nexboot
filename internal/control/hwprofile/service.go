@@ -74,7 +74,7 @@ func (s Service) NoteBootStarted(ctx context.Context, t domain.Terminal, img dom
 			}
 		}
 	}
-	return t, errs.Conflict("客户机启动状态已更新，请重新获取启动配置")
+	return t, errs.Tag(errs.Conflict("客户机启动状态已更新，请重新获取启动配置"), "apiErr.6ea1c975b6", nil)
 }
 
 // NoteBooted 是开机脚本回调：记成功时间，并把「这个机型用这个还原点能开机」记成一条 observed。
@@ -151,7 +151,7 @@ func (s Service) noteTemplateBooted(ctx context.Context, t domain.Terminal) (boo
 func (s Service) Rename(ctx context.Context, id, name string) error {
 	name = strings.TrimSpace(name)
 	if name == "" {
-		return errs.Invalid("机型名称不能为空")
+		return errs.Tag(errs.Invalid("机型名称不能为空"), "apiErr.53a6dc34a6", nil)
 	}
 	p, err := s.Store.HardwareProfiles().Get(ctx, id)
 	if err != nil {

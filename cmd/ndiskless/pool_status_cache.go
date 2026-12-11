@@ -6,6 +6,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/tianwei/diskless/internal/control/errs"
 	"github.com/tianwei/diskless/internal/storage/zfs"
 )
 
@@ -44,7 +45,7 @@ func (c *poolStatusCache) get(ctx context.Context, pool string) (zfs.PoolStatus,
 	st, err := c.status, c.err
 	c.mu.Unlock()
 	if age > c.staleAfter {
-		return st, fmt.Errorf("存储池 %s 的状态 %d 秒没刷新出来，zpool 命令可能卡住了", pool, int(age.Seconds()))
+		return st, errs.Tag(fmt.Errorf("存储池 %s 的状态 %d 秒没刷新出来，zpool 命令可能卡住了", pool, int(age.Seconds())), "apiErr.ee3347b250", map[string]string{"a0": fmt.Sprintf("%s", pool), "a1": fmt.Sprintf("%d", int(age.Seconds()))})
 	}
 	return st, err
 }

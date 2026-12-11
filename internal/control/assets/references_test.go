@@ -5,6 +5,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/tianwei/diskless/internal/control/errs"
 	"github.com/tianwei/diskless/internal/domain"
 )
 
@@ -140,5 +141,42 @@ func TestExplainBlockersGivesEachKindItsOwnInstruction(t *testing.T) {
 				t.Fatalf("got  %q\nwant %q", got, tc.want)
 			}
 		})
+	}
+}
+
+func TestBlockedPhrasesAndAdaptDiskEncodeClausesAndItems(t *testing.T) {
+	ctx := t.Context()
+	st := newImageTestStore(t)
+	now := time.Now().UTC()
+	seedGroupTriple(t, ctx, st, "img-sys", "cfg-sys", "red-sys")
+	if err := st.Images().Create(ctx, domain.Image{ID: "img-1", Name: "win", OSType: domain.OSTypeWindows, Purpose: domain.ImagePurposeData, State: domain.ImageStateNormal, CreatedAt: now}); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.Configs().Create(ctx, domain.Config{ID: "cfg-1", ImageID: "img-1", Name: "default", CreatedAt: now}); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.Groups().Create(ctx, domain.Group{ID: "g1", Name: "G1", StartIP: "192.168.1.10", ClientMax: 1, Netmask: "255.255.255.0", SystemImageID: "img-sys", SystemConfigID: "cfg-sys", SystemReductionID: "red-sys"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.GroupDisks().Create(ctx, domain.GroupDisk{ID: "d1", GroupID: "g1", ImageID: "img-1", ConfigID: "cfg-1", MountTarget: "D:"}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := (ImageService{Store: st}).SetPurpose(ctx, "img-1", SetPurposeRequest{Purpose: string(domain.ImagePurposeSystem)}); err == nil {
+		t.Fatal("expected SetPurpose conflict")
+	} else {
+		code, args := errs.Code(err)
+		if code != "apiErr.643f28b8c1" || !strings.Contains(args["a1_items"], "errPhrase.groupDataDisk") {
+			t.Fatalf("SetPurpose code=%q args=%+v", code, args)
+		}
+	}
+
+	phrases := explainBlockerPhrases(ctx, st, []string{"tank/INSPECT-1", "tank/ADAPT-AABBCCDDEEFF-1"}, "该镜像")
+	if len(phrases) != 2 || !strings.Contains(phrases[1].args["names_items"], "errPhrase.clientAdaptDisk") {
+		t.Fatalf("adapt disk phrases=%+v", phrases)
+	}
+	blk := blockedPhrases(ErrImageInUse, phrases)
+	code, args := errs.Code(blk)
+	if code != "errPhrase.clauses" || !strings.Contains(args["clauses"], "errPhrase.clientAdaptDisk") {
+		t.Fatalf("blockedPhrases code=%q args=%+v", code, args)
 	}
 }

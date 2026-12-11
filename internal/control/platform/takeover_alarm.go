@@ -22,10 +22,12 @@ func TakeoverAlarmRule(read func() (ha.TakeoverReport, bool), now func() time.Ti
 			return nil, nil
 		}
 		var parts []string
-		behind := ""
+		behind, behindMinutes := "", ""
 		mine, theirs, markersKnown := markerTimes(report.Mine, report.Theirs)
 		if markersKnown && theirs.After(mine) {
-			behind = fmt.Sprintf("%d 分钟", int(theirs.Sub(mine).Round(time.Minute).Minutes()))
+			mins := int(theirs.Sub(mine).Round(time.Minute).Minutes())
+			behindMinutes = strconv.Itoa(mins)
+			behind = fmt.Sprintf("%d 分钟", mins)
 			who := "原主机"
 			if report.Peer != "" {
 				who = "原主机 " + report.Peer
@@ -71,13 +73,16 @@ func TakeoverAlarmRule(read func() (ha.TakeoverReport, bool), now func() time.Ti
 		if behind != "" {
 			value = "少约 " + behind
 		}
+		code, args := takeoverPhrase(report, behind, behindMinutes, remaining, mine, theirs)
 		return []AlarmCondition{{
-			Key:      "takeover:" + strconv.FormatInt(report.At.Unix(), 10),
-			Severity: "warn",
-			Type:     "故障切换未追平",
-			Resource: report.Peer,
-			Value:    value,
-			Message:  msg,
+			Key:         "takeover:" + strconv.FormatInt(report.At.Unix(), 10),
+			Severity:    "warn",
+			Type:        "故障切换未追平",
+			Resource:    report.Peer,
+			Value:       value,
+			Message:     msg,
+			MessageCode: code,
+			MessageArgs: args,
 		}}, nil
 	}}
 }
@@ -102,3 +107,39 @@ func markerTime(marker string) (time.Time, bool) {
 }
 
 func clock(t time.Time) string { return t.Local().Format("01-02 15:04") }
+
+// takeoverPhrase 选出和中文原句一一对应的翻译键。原因原文不翻译，只放进参数。
+func takeoverPhrase(report ha.TakeoverReport, behind, behindMinutes string, missing []string, mine, theirs time.Time) (string, map[string]string) {
+	kind := "unknown"
+	switch {
+	case behind != "" && len(missing) > 0 && report.Peer != "":
+		kind = "peer_lag_missing"
+	case behind != "" && len(missing) > 0:
+		kind = "lag_missing"
+	case behind != "" && report.Peer != "":
+		kind = "peer_lag"
+	case behind != "":
+		kind = "lag"
+	case len(missing) > 0:
+		kind = "missing"
+	}
+	if report.Cause != "" {
+		kind += "_cause"
+	}
+	args := map[string]string{
+		"when":       clock(report.At),
+		"peer":       report.Peer,
+		"behind":     behind,
+		"names":      strings.Join(missing, "、"),
+		"cause":      report.Cause,
+		"value_code": "alarm.value.incompleteCatalogue",
+	}
+	if behind != "" {
+		args["mine"] = clock(mine)
+		args["theirs"] = clock(theirs)
+		args["behind_code"] = "errPhrase.minutes"
+		args["behind_args"] = fmt.Sprintf(`{"n":%q}`, behindMinutes)
+		args["value_code"] = "alarm.value.behindAbout"
+	}
+	return "alarm.takeover." + kind, args
+}

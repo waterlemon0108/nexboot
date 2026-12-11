@@ -18,18 +18,18 @@ import (
 )
 
 var (
-	ErrGroupExists            = errs.Conflict("分组已存在")
-	ErrGroupInUse             = errs.Conflict("分组正在使用中")
-	ErrGroupNameRequired      = errs.Invalid("分组名称必填")
-	ErrGroupInvalidNetwork    = errs.Invalid("分组网络配置无效")
-	ErrGroupRangeOverlap      = errs.Conflict("IP 区间与其它分组重叠，请改用不重叠的起始 IP 或客户机数")
-	ErrGroupGatewayInRange    = errs.Invalid("网关地址落在客户机 IP 区间内，请把网关移出区间或调整起始 IP")
-	ErrGroupRangeReserved     = errs.Invalid("客户机 IP 区间包含本网段的网络地址或广播地址，请缩小客户机数或上移起始 IP")
-	ErrGroupGatewayConflict   = errs.Conflict("网关与其它分组的客户机 IP 区间冲突，两者不能落在同一地址上")
-	ErrGroupRangeCoversServer = errs.Invalid("客户机 IP 区间包含本机自身的地址，落到该地址的终端会拿不到 IP")
-	ErrGroupCascadeMismatch   = errs.Invalid("分组的镜像、配置与还原点不匹配")
-	ErrGroupReductionRequired = errs.Invalid("分组必须绑定还原点")
-	ErrDefaultGroupRequired   = errs.Invalid("必须保留一个默认分组")
+	ErrGroupExists            = errs.Tag(errs.Conflict("分组已存在"), "apiErr.ae78954640", nil)
+	ErrGroupInUse             = errs.Tag(errs.Conflict("分组正在使用中"), "apiErr.9d7520be81", nil)
+	ErrGroupNameRequired      = errs.Tag(errs.Invalid("分组名称必填"), "apiErr.c6d5846f2a", nil)
+	ErrGroupInvalidNetwork    = errs.Tag(errs.Invalid("分组网络配置无效"), "apiErr.5c32036a8e", nil)
+	ErrGroupRangeOverlap      = errs.Tag(errs.Conflict("IP 区间与其它分组重叠，请改用不重叠的起始 IP 或客户机数"), "apiErr.44e8c6e84a", nil)
+	ErrGroupGatewayInRange    = errs.Tag(errs.Invalid("网关地址落在客户机 IP 区间内，请把网关移出区间或调整起始 IP"), "apiErr.30e808a290", nil)
+	ErrGroupRangeReserved     = errs.Tag(errs.Invalid("客户机 IP 区间包含本网段的网络地址或广播地址，请缩小客户机数或上移起始 IP"), "apiErr.b3beb1f731", nil)
+	ErrGroupGatewayConflict   = errs.Tag(errs.Conflict("网关与其它分组的客户机 IP 区间冲突，两者不能落在同一地址上"), "apiErr.ea26ae1a26", nil)
+	ErrGroupRangeCoversServer = errs.Tag(errs.Invalid("客户机 IP 区间包含本机自身的地址，落到该地址的终端会拿不到 IP"), "apiErr.d20d1a2742", nil)
+	ErrGroupCascadeMismatch   = errs.Tag(errs.Invalid("分组的镜像、配置与还原点不匹配"), "apiErr.46b5d7f24b", nil)
+	ErrGroupReductionRequired = errs.Tag(errs.Invalid("分组必须绑定还原点"), "apiErr.0acbf03306", nil)
+	ErrDefaultGroupRequired   = errs.Tag(errs.Invalid("必须保留一个默认分组"), "apiErr.4e86799e48", nil)
 )
 
 type GroupService struct {
@@ -251,7 +251,7 @@ func refuseSystemChangeWhileRunning(ctx context.Context, st store.Store, groupID
 	if len(running) == 0 {
 		return nil
 	}
-	return errs.Conflict(fmt.Sprintf("分组内有 %d 台终端正在运行（%s），请先关机后再修改系统镜像/配置", len(running), strings.Join(running, "、")))
+	return errs.Tag(errs.Conflict(fmt.Sprintf("分组内有 %d 台终端正在运行（%s），请先关机后再修改系统镜像/配置", len(running), strings.Join(running, "、"))), "apiErr.5fcff9af6f", map[string]string{"a0": fmt.Sprintf("%d", len(running)), "a1": fmt.Sprintf("%s", strings.Join(running, "、"))})
 }
 
 // GroupNetworkRequest 是分组编辑中的网络部分，供预览使用。
@@ -424,6 +424,16 @@ func (e GroupRangeTooSmall) Error() string {
 	return fmt.Sprintf("分组 %s 有 %d 台终端，新范围只有 %d 个地址，装不下；把最大客户机数至少改到 %d", e.Group.Name, e.Terminals, e.Addresses, e.Terminals)
 }
 
+func (e GroupRangeTooSmall) ErrorCode() string { return "groupErr.rangeTooSmall" }
+
+func (e GroupRangeTooSmall) ErrorArgs() map[string]string {
+	return map[string]string{
+		"group":     e.Group.Name,
+		"terminals": fmt.Sprintf("%d", e.Terminals),
+		"addresses": fmt.Sprintf("%d", e.Addresses),
+	}
+}
+
 func (e GroupRangeTooSmall) Is(target error) bool { return target == errs.ErrInvalid }
 
 func (s GroupService) Delete(ctx context.Context, id string) error {
@@ -530,7 +540,7 @@ func (s GroupService) prepareGroup(ctx context.Context, group domain.Group, req 
 			group.StorageServerID = nil
 		} else {
 			if _, err := s.Store.Servers().Get(ctx, id); err != nil {
-				return domain.Group{}, fmt.Errorf("存储节点 %s 不存在，请刷新节点列表后重试", id)
+				return domain.Group{}, errs.Tag(fmt.Errorf("存储节点 %s 不存在，请刷新节点列表后重试", id), "apiErr.971adaf274", map[string]string{"a0": fmt.Sprintf("%s", id)})
 			}
 			group.StorageServerID = &id
 		}
@@ -550,7 +560,7 @@ func (s GroupService) resolveSystemTriple(ctx context.Context, imageID, configID
 		return "", err
 	}
 	if img.Purpose == domain.ImagePurposeData {
-		return "", errs.Invalid(fmt.Sprintf("%s 是数据盘镜像，不能作分组的系统盘；系统盘请选系统盘镜像", img.Name))
+		return "", errs.Tag(errs.Invalid(fmt.Sprintf("%s 是数据盘镜像，不能作分组的系统盘；系统盘请选系统盘镜像", img.Name)), "apiErr.a3647ea048", map[string]string{"a0": fmt.Sprintf("%s", img.Name)})
 	}
 	cfg, err := s.Store.Configs().Get(ctx, configID)
 	if err != nil {
@@ -645,7 +655,7 @@ func (s GroupService) ensureRangeClearOfServers(ctx context.Context, group domai
 	}
 	for _, a := range serverAddresses(ctx, s.Store, local, s.Logger) {
 		if pool.contains(ipv4Uint32(a.Addr)) {
-			return GroupRangeCoversServer{Address: a.Addr.String(), Node: a.Label}
+			return GroupRangeCoversServer{Address: a.Addr.String(), Node: a.Label, Kind: a.Kind}
 		}
 	}
 	return nil
@@ -655,6 +665,7 @@ func (s GroupService) ensureRangeClearOfServers(ctx context.Context, group domai
 type ServerAddress struct {
 	Addr  netip.Addr
 	Label string // 本机地址 / 节点 / 集群虚拟 IP / 服务地址
+	Kind  string // local / node / vip / portal，给翻译键用；Label 仍是中文
 }
 
 // ClusterAddresses 列出名册中的地址：每个节点自身地址，以及与之不同的服务地址（HA 集群中即 VIP）。
@@ -666,15 +677,15 @@ func ClusterAddresses(ctx context.Context, st store.Store) ([]ServerAddress, err
 	var out []ServerAddress
 	for _, srv := range servers {
 		if a, err := parseRequiredIPv4(srv.IP); err == nil {
-			out = append(out, ServerAddress{a, "节点"})
+			out = append(out, ServerAddress{Addr: a, Label: "节点", Kind: "node"})
 		}
 		if a, err := parseRequiredIPv4(srv.PortalIP); err == nil && strings.TrimSpace(srv.PortalIP) != strings.TrimSpace(srv.IP) {
 			// HA 集群中写入者的门户是 VIP；其他情况就是该节点提供磁盘的地址。
-			label := "服务地址"
+			label, kind := "服务地址", "portal"
 			if srv.HAState != "" {
-				label = "集群虚拟 IP"
+				label, kind = "集群虚拟 IP", "vip"
 			}
-			out = append(out, ServerAddress{a, label})
+			out = append(out, ServerAddress{Addr: a, Label: label, Kind: kind})
 		}
 	}
 	return out, nil
@@ -682,10 +693,14 @@ func ClusterAddresses(ctx context.Context, st store.Store) ([]ServerAddress, err
 
 // serverAddresses 合并本机与名册地址，每个地址一条并排序；VIP 即使在本机网卡上也保留 VIP 名称。
 func serverAddresses(ctx context.Context, st store.Store, local []netip.Addr, logger *slog.Logger) []ServerAddress {
-	label := map[netip.Addr]string{}
+	type addrMark struct {
+		Label string
+		Kind  string
+	}
+	label := map[netip.Addr]addrMark{}
 	for _, a := range local {
 		if a.Is4() {
-			label[a] = "本机地址"
+			label[a] = addrMark{Label: "本机地址", Kind: "local"}
 		}
 	}
 	roster, err := ClusterAddresses(ctx, st)
@@ -693,13 +708,13 @@ func serverAddresses(ctx context.Context, st store.Store, local []netip.Addr, lo
 		warnDHCP(logger, "could not read the roster; the range was checked against this machine only", err)
 	}
 	for _, a := range roster {
-		if a.Label == "集群虚拟 IP" || label[a.Addr] == "" {
-			label[a.Addr] = a.Label
+		if a.Kind == "vip" || label[a.Addr].Label == "" {
+			label[a.Addr] = addrMark{Label: a.Label, Kind: a.Kind}
 		}
 	}
 	out := make([]ServerAddress, 0, len(label))
-	for a, l := range label {
-		out = append(out, ServerAddress{a, l})
+	for a, m := range label {
+		out = append(out, ServerAddress{Addr: a, Label: m.Label, Kind: m.Kind})
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].Addr.Less(out[j].Addr) })
 	return out
@@ -720,11 +735,25 @@ func reserveClusterAddrs(ctx context.Context, st store.Store, occupied map[uint3
 type GroupRangeCoversServer struct {
 	Address string
 	Node    string
+	Kind    string // local / node / vip / portal
 }
 
 func (e GroupRangeCoversServer) Error() string {
 	return fmt.Sprintf("客户机 IP 区间包含%s %s，分到这个地址的客户机会和它冲突；请缩小客户机数或上移起始 IP",
 		e.Node, e.Address)
+}
+
+func (e GroupRangeCoversServer) ErrorCode() string {
+	switch e.Kind {
+	case "local", "node", "vip", "portal":
+		return "groupErr.rangeCovers." + e.Kind
+	default:
+		return ""
+	}
+}
+
+func (e GroupRangeCoversServer) ErrorArgs() map[string]string {
+	return map[string]string{"address": e.Address}
 }
 
 // Is 同时匹配非法请求类别和旧哨兵错误，按类别判断的调用方不受影响。
@@ -844,7 +873,7 @@ func validateGroupNetwork(req GroupRequest) error {
 	}
 	if hasGateway {
 		if pool.start&maskN != ipv4Uint32(gateway)&maskN {
-			return groupNetworkProblem(fmt.Sprintf("网关 %s 和分组网段 %s 不在一个子网", gateway, prefixString(pool.start&maskN, maskN)))
+			return groupNetworkProblem{gateway: gateway.String(), subnet: prefixString(pool.start&maskN, maskN)}
 		}
 		// 网关必在客户机子网内，但必须排除在区间外，否则迟早被分给终端，整组断网；
 		// 症状（一台开机、整个教室掉线）离原因很远，只能在这里拦。
@@ -859,9 +888,21 @@ func validateGroupNetwork(req GroupRequest) error {
 }
 
 // groupNetworkProblem 是带具体原因的 ErrGroupInvalidNetwork：按通用错误判断的调用方仍能匹配。
-type groupNetworkProblem string
+type groupNetworkProblem struct {
+	gateway string
+	subnet  string
+}
 
-func (e groupNetworkProblem) Error() string { return string(e) }
+func (e groupNetworkProblem) Error() string {
+	return fmt.Sprintf("网关 %s 和分组网段 %s 不在一个子网", e.gateway, e.subnet)
+}
+
+func (e groupNetworkProblem) ErrorCode() string { return "groupErr.gatewaySubnet" }
+
+func (e groupNetworkProblem) ErrorArgs() map[string]string {
+	return map[string]string{"gateway": e.gateway, "subnet": e.subnet}
+}
+
 func (e groupNetworkProblem) Is(target error) bool {
 	return target == ErrGroupInvalidNetwork || target == errs.ErrInvalid
 }

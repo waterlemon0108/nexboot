@@ -3,6 +3,7 @@ package assets
 import (
 	"context"
 	"errors"
+	"fmt"
 	"time"
 
 	"github.com/tianwei/diskless/internal/control/errs"
@@ -55,7 +56,7 @@ func (s TerminalService) PublishDataDisk(ctx context.Context, id string, req Pub
 	}
 	disk, lun, ok := findDataDisk(disks, req.DiskID)
 	if !ok {
-		return PublishDataDiskResult{}, errs.Invalid("分组 " + group.Name + " 不存在该数据盘，请刷新后重试")
+		return PublishDataDiskResult{}, errs.Tag(errs.Invalid("分组 "+group.Name+" 不存在该数据盘，请刷新后重试"), "apiErr.e4ff383fcd", map[string]string{"a0": fmt.Sprintf("%s", group.Name)})
 	}
 	cfg, err := s.Store.Configs().Get(ctx, disk.ConfigID)
 	if err != nil {
@@ -154,7 +155,7 @@ func (s TerminalService) requireQuietDisk(ctx context.Context, terminal domain.T
 		return err
 	}
 	if second != first {
-		return errs.Conflict(mount + " 正在写入，请等待写入完成后再发布")
+		return errs.Tag(errs.Conflict(mount+" 正在写入，请等待写入完成后再发布"), "apiErr.afd7f99f83", map[string]string{"a0": fmt.Sprintf("%s", mount)})
 	}
 	return nil
 }

@@ -9,6 +9,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/tianwei/diskless/internal/control/errs"
 	"github.com/tianwei/diskless/internal/store"
 )
 
@@ -62,7 +63,7 @@ func (c ClusterProxy) Forward(ctx context.Context, node, method, suffix, query s
 	req.Header.Set("Content-Type", "application/json")
 	resp, err := http.DefaultClient.Do(req)
 	if err != nil {
-		return ProxiedResponse{}, fmt.Errorf("节点 %s 未响应：%w", node, err)
+		return ProxiedResponse{}, errs.Tag(fmt.Errorf("节点 %s 未响应：%w", node, err), "apiErr.4ba9e61982", map[string]string{"a0": fmt.Sprintf("%s", node), "a1": fmt.Sprintf("%s", err)})
 	}
 	defer resp.Body.Close()
 	payload, err := io.ReadAll(io.LimitReader(resp.Body, 4<<20))
@@ -80,10 +81,10 @@ func (c ClusterProxy) nodeURL(ctx context.Context, node string) (string, error) 
 	}
 	srv, err := c.Store.Servers().Get(ctx, node)
 	if err != nil {
-		return "", fmt.Errorf("节点 %s 不在集群花名册里：%w", node, err)
+		return "", errs.Tag(fmt.Errorf("节点 %s 不在集群花名册里：%w", node, err), "apiErr.eefcf71d7f", map[string]string{"a0": fmt.Sprintf("%s", node), "a1": fmt.Sprintf("%s", err)})
 	}
 	if srv.APIURL == "" {
-		return "", fmt.Errorf("节点 %s 没有登记管理地址，无法远程操作", node)
+		return "", errs.Tag(fmt.Errorf("节点 %s 没有登记管理地址，无法远程操作", node), "apiErr.4698a13907", map[string]string{"a0": fmt.Sprintf("%s", node)})
 	}
 	return srv.APIURL, nil
 }

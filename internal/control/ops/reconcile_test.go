@@ -93,8 +93,8 @@ func TestReconcileFindsRowsThePoolCannotBack(t *testing.T) {
 	if issue.Kind != IssueMissingSnapshot || issue.Ref != "img_default_r1" {
 		t.Fatalf("issue = %#v", issue)
 	}
-	if !strings.Contains(issue.Detail, "@r1") {
-		t.Fatalf("detail should name the snapshot: %q", issue.Detail)
+	if issue.Detail != "配置「default」的还原点 @r1 快照不存在，用它开机会失败" || issue.DetailCode != "alarm.consistency.missing_point" || issue.DetailArgs["name"] != "default" || issue.DetailArgs["point"] != "@r1" {
+		t.Fatalf("issue = %#v", issue)
 	}
 }
 

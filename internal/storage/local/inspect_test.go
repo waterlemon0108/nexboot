@@ -31,13 +31,18 @@ func writeTree(t *testing.T, root string, files map[string]string) {
 
 func itemLevel(t *testing.T, items []storage.InspectItem, name string) domain.HealthLevel {
 	t.Helper()
+	return namedItem(t, items, name).Level
+}
+
+func namedItem(t *testing.T, items []storage.InspectItem, name string) storage.InspectItem {
+	t.Helper()
 	for _, item := range items {
 		if item.Name == name {
-			return item.Level
+			return item
 		}
 	}
 	t.Fatalf("item %q missing in %#v", name, items)
-	return ""
+	return storage.InspectItem{}
 }
 
 const nicINF = `[Version]
@@ -98,6 +103,10 @@ func TestInspectWindowsMissingMsiscsiBlocks(t *testing.T) {
 
 	if got := itemLevel(t, items, "msiscsi"); got != domain.HealthBlock {
 		t.Fatalf("msiscsi = %s", got)
+	}
+	msiscsi := namedItem(t, items, "msiscsi")
+	if msiscsi.DetailCode != "health.item.msiscsi.missing" || msiscsi.Detail != `\Windows\System32\drivers\msiscsi.sys 缺失，网络启动必蓝屏` {
+		t.Fatalf("msiscsi sentence = %#v", msiscsi)
 	}
 	if got := itemLevel(t, items, "driverstore_nic"); got != domain.HealthWarn {
 		t.Fatalf("driverstore_nic = %s", got)

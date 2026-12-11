@@ -3,6 +3,7 @@
 // `placement` 选锚点：center（弹窗）、drawer（右侧）、top（命令面板）。
 import React from 'react';
 import { createPortal } from 'react-dom';
+import { useTranslation } from 'react-i18next';
 import { Icons } from './icons.jsx';
 
 const MODAL_SIZE = { sm: 440, md: 560, lg: 700, xl: 820 };
@@ -86,6 +87,7 @@ function Modal({ open, onClose, title, children, footer, size = "md", width }) {
 const ConfirmContext = React.createContext(null);
 
 function ConfirmProvider({ children }) {
+  const { t } = useTranslation();
   const [state, setState] = React.useState(null);
   const [typed, setTyped] = React.useState("");
   const ask = React.useCallback(
@@ -98,18 +100,18 @@ function ConfirmProvider({ children }) {
     <ConfirmContext.Provider value={ask}>
       {children}
       {state && (
-        <Modal open size="sm" onClose={() => close(false)} title={state.title || "确认操作"}
+        <Modal open size="sm" onClose={() => close(false)} title={state.title || t("common.confirmTitle")}
           footer={state.notice
-            ? <button className="btn primary" onClick={() => close(false)}>知道了</button>
+            ? <button className="btn primary" onClick={() => close(false)}>{t("common.gotIt")}</button>
             : <>
-              <button className="btn" onClick={() => close(false)}>取消</button>
-              <button className={`btn ${state.danger ? "danger" : "primary"}`} disabled={locked} onClick={() => close(true)}>{state.confirmText || "确认"}</button>
+              <button className="btn" onClick={() => close(false)}>{t("common.cancel")}</button>
+              <button className={`btn ${state.danger ? "danger" : "primary"}`} disabled={locked} onClick={() => close(true)}>{state.confirmText || t("common.confirm")}</button>
             </>}>
           <div style={{ fontSize: 14, color: "var(--fg-mute)", lineHeight: 1.6, whiteSpace: "pre-wrap" }}>{state.message}</div>
           {state.typeToConfirm && (
             <div style={{ marginTop: 12 }}>
               <div style={{ fontSize: 12, color: "var(--fg-faint)", marginBottom: 6 }}>
-                请输入 <span className="mono" style={{ color: "var(--rose)", fontWeight: 600 }}>{state.typeToConfirm}</span> 以确认：
+                {t("common.typeBefore")} <span className="mono" style={{ color: "var(--rose)", fontWeight: 600 }}>{state.typeToConfirm}</span> {t("common.typeAfter")}
               </div>
               <input className="input mono" style={{ width: "100%" }} value={typed} autoFocus
                 onChange={e => setTyped(e.target.value)} placeholder={state.typeToConfirm}/>

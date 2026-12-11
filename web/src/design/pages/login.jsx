@@ -1,5 +1,7 @@
 import React from 'react';
+import { useTranslation } from 'react-i18next';
 import { Icons } from '../icons.jsx';
+import { LanguageChoices } from '../language.jsx';
 import { BRAND, Logo, Wordmark } from '../brand.jsx';
 import { api } from '../../lib/api.js';
 const { useState: useLS, useEffect: useLE, useRef: useLR } = React;
@@ -57,12 +59,13 @@ function LoginBootGrid() {
 }
 
 function LoginAside() {
+  const { t } = useTranslation();
   // 只放能力标签不放数字：真实统计要登录后才有，编出来的数字只会误导。
   const stats = [
-    { label: "网络启动", value: "PXE", unit: "iPXE 链载", color: "emerald" },
-    { label: "系统盘", value: "iSCSI", unit: "LIO 内核态", color: "cyan" },
-    { label: "还原点", value: "ZFS", unit: "秒级克隆", color: "violet" },
-    { label: "驱动适配", value: "离线", unit: "免进系统", color: "amber" },
+    { label: t("login.statBoot"), value: "PXE", unit: t("login.statBootUnit"), color: "emerald" },
+    { label: t("login.statDisk"), value: "iSCSI", unit: t("login.statDiskUnit"), color: "cyan" },
+    { label: t("login.statPoint"), value: "ZFS", unit: t("login.statPointUnit"), color: "violet" },
+    { label: t("login.statDriver"), value: t("login.statDriverValue"), unit: t("login.statDriverUnit"), color: "amber" },
   ];
 
   // 滚动的开机日志
@@ -95,7 +98,7 @@ function LoginAside() {
         <div className="login-mark"><Logo size={56}/></div>
         <div>
           <div className="login-brand-name"><Wordmark size={26}/></div>
-          <div className="login-brand-sub">{BRAND.tagline} · {BRAND.taglineZh}</div>
+          <div className="login-brand-sub">{t("login.brandSub")}</div>
         </div>
       </div>
 
@@ -106,8 +109,8 @@ function LoginAside() {
 
       <div className="login-headline">
         <div className="login-eyebrow mono">ONE PLATFORM · EVERY ENDPOINT</div>
-        <h1>一个平台，<br/>管好每一台无盘终端。</h1>
-        <p>从镜像导入到还原点，从分组网络到在线状态，<br/>所有运维操作一处可达。</p>
+        <h1>{t("login.headlineLead")}<br/>{t("login.headlineRest")}</h1>
+        <p>{t("login.headlineSubLead")}<br/>{t("login.headlineSubRest")}</p>
       </div>
 
       <div className="login-stats">
@@ -124,7 +127,7 @@ function LoginAside() {
           <span className="dot cyan"/>
           <span className="mono" style={{ fontSize: 11, color: "var(--fg-mute)", letterSpacing: "0.12em" }}>BOOT&nbsp;·&nbsp;FLOW</span>
           <span style={{ flex: 1 }}/>
-          <span className="mono meta">无盘启动流程示意</span>
+          <span className="mono meta">{t("login.bootFlow")}</span>
         </div>
         <div className="login-log-body mono">
           {window6.map((l, i) => (
@@ -142,6 +145,7 @@ function LoginAside() {
 }
 
 function LoginForm({ onLogin }) {
+  const { t } = useTranslation();
   const [user, setUser] = useLS("admin");
   const [pass, setPass] = useLS("");
   const [showPass, setShowPass] = useLS(false);
@@ -153,24 +157,24 @@ function LoginForm({ onLogin }) {
 
   const submit = async (e) => {
     e && e.preventDefault();
-    if (!user || !pass) { setErr("请输入用户名与密码"); return; }
+    if (!user || !pass) { setErr(t("login.needCredentials")); return; }
     setErr("");
     setBusy(true);
-    setStep("AUTH · 校验凭据...");
+    setStep(t("login.stepAuth"));
     let data;
     try {
       data = await api.login(user, pass);
     } catch (ex) {
       setBusy(false);
       setStep("");
-      setErr(ex.message || "登录失败");
+      setErr(ex.message || t("login.failed"));
       return;
     }
     // 登录成功后先播开机过渡动画再进控制台
     const steps = [
-      "RBAC · 加载角色权限...",
-      "TOKEN · 签发会话密钥...",
-      "BOOT · 进入控制台",
+      t("login.stepRole"),
+      t("login.stepToken"),
+      t("login.stepBoot"),
     ];
     let i = -1;
     const tick = () => {
@@ -196,7 +200,7 @@ function LoginForm({ onLogin }) {
         <div className="row" style={{ gap: 10 }}>
           <span className={secure ? "dot cyan" : "dot amber"}/>
           <span className="mono" style={{ fontSize: 11, letterSpacing: "0.16em", color: "var(--fg-mute)" }}>
-            {secure ? <>SECURE&nbsp;·&nbsp;TLS</> : <>内网专用&nbsp;·&nbsp;明文&nbsp;HTTP</>}
+            {secure ? <>SECURE&nbsp;·&nbsp;TLS</> : t("login.insecure")}
           </span>
         </div>
         <div className="mono" style={{ fontSize: 11, color: "var(--fg-faint)" }}>
@@ -205,14 +209,14 @@ function LoginForm({ onLogin }) {
       </div>
 
       <h2 className="login-title">
-        登录控制台
+        {t("login.title")}
         <span className="login-title-cursor"/>
       </h2>
-      <div className="login-sub">使用管理员账户进入 {BRAND.name} 控制台</div>
+      <div className="login-sub">{t("login.subtitle", { name: BRAND.name })}</div>
 
       <label className="login-field">
         <span className="login-field-label">
-          <span>用户名</span>
+          <span>{t("login.username")}</span>
           <span className="mono" style={{ color: "var(--fg-faint)", fontSize: 11 }}>USER</span>
         </span>
         <div className="login-input">
@@ -229,7 +233,7 @@ function LoginForm({ onLogin }) {
 
       <label className="login-field">
         <span className="login-field-label">
-          <span>密码</span>
+          <span>{t("login.password")}</span>
           <span className="mono" style={{ color: "var(--fg-faint)", fontSize: 11 }}>PASS</span>
         </span>
         <div className="login-input">
@@ -247,7 +251,7 @@ function LoginForm({ onLogin }) {
             className="login-eye"
             onClick={() => setShowPass(s => !s)}
             tabIndex={-1}
-            title={showPass ? "隐藏" : "显示"}
+            title={showPass ? t("login.hide") : t("login.show")}
           >
             <Icons.Eye size={14}/>
           </button>
@@ -273,7 +277,7 @@ function LoginForm({ onLogin }) {
           ) : (
             <>
               <Icons.Power size={14}/>
-              <span>进入控制台</span>
+              <span>{t("login.enter")}</span>
               <span style={{ flex: 1 }}/>
               <span className="mono" style={{ fontSize: 11, opacity: 0.7 }}>↵</span>
             </>
@@ -297,10 +301,11 @@ function ServiceFoot() {
       .catch(() => alive && setHealth("down"));
     return () => { alive = false; };
   }, []);
-  const text = health === "ok" ? "服务正常"
-    : health === "checking" ? "检查中…"
-      : health === "bad" ? "服务不可用"
-        : "连不上服务";
+  const { t } = useTranslation();
+  const text = health === "ok" ? t("login.healthOk")
+    : health === "checking" ? t("login.healthChecking")
+      : health === "bad" ? t("login.healthBad")
+        : t("login.healthDown");
   const color = health === "ok" ? "var(--emerald)" : health === "checking" ? "var(--fg-faint)" : "var(--rose)";
   return (
     <div className="login-foot">
@@ -319,11 +324,16 @@ function ServiceFoot() {
 }
 
 function LoginPage({ onLogin }) {
+  const { t } = useTranslation();
   return (
     <div className="login-root">
       <LoginBootGrid/>
       <div className="login-vignette"/>
       <div className="login-scanline"/>
+
+      <div className="login-top">
+        <LanguageChoices/>
+      </div>
 
       <div className="login-stage">
         <LoginAside/>
@@ -335,10 +345,10 @@ function LoginPage({ onLogin }) {
       <div className="login-bottom">
         <span className="mono" style={{ fontSize: 11, color: "var(--fg-faint)", letterSpacing: "0.12em" }}>
           © NEXBOOT · DISKLESS ENDPOINT PLATFORM
-          {secure ? " · TLS" : " · 请部署在专用管理/PXE 网段内"}
+          {secure ? " · TLS" : t("login.deployHint")}
         </span>
         <span style={{ flex: 1 }}/>
-        <span className="mono meta">简体中文 · 中国 / 上海</span>
+        <span className="mono meta">{t("login.localeStamp")}</span>
       </div>
     </div>
   );

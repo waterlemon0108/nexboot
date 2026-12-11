@@ -7,6 +7,8 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+
+	"github.com/tianwei/diskless/internal/control/errs"
 )
 
 func createStub() (*CreateService, *JoinParams) {
@@ -114,5 +116,13 @@ func TestCreateClusterRefusesAVIPAlreadyInUse(t *testing.T) {
 	err := s.Create(context.Background(), CreateRequest{VIP: "192.168.10.25"})
 	if err == nil || !strings.Contains(err.Error(), "大厅散座") || !strings.Contains(err.Error(), "192.168.10.25") || reconfigured {
 		t.Fatalf("err = %v, reconfigured = %v", err, reconfigured)
+	}
+
+	s.AddressUserItems = func(_ context.Context, ip string) ([]string, string) {
+		return []string{"分组「大厅散座」的地址范围"}, `[{"code":"errPhrase.groupRange","args":{"name":"大厅散座"},"text":"分组「大厅散座」的地址范围"}]`
+	}
+	err = s.Create(context.Background(), CreateRequest{VIP: "192.168.10.25"})
+	if code, args := errs.Code(err); code != "apiErr.300b62be9a" || !strings.Contains(args["a1_items"], "errPhrase.groupRange") {
+		t.Fatalf("coded VIP conflict code=%q args=%+v", code, args)
 	}
 }

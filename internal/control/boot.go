@@ -23,7 +23,7 @@ import (
 )
 
 // ErrUnknownTerminal 表示 MAC 未登记为客户机。
-var ErrUnknownTerminal = errs.NotFound("未知终端")
+var ErrUnknownTerminal = errs.Tag(errs.NotFound("未知终端"), "apiErr.cc368bbe34", nil)
 
 // bootFlight 合并同一 MAC 的并发 /boot：iPXE 会在慢请求返回前重试，
 // 两次拆除/克隆/导出并发跑会互相破坏，所有调用方共享一次执行与结果。
@@ -215,7 +215,7 @@ func (s BootService) buildBootScript(ctx context.Context, mac string) (string, e
 				return "", err
 			}
 			if !ok {
-				return "", fmt.Errorf("客户机网卡取证会话未准备好，请重试开机")
+				return "", errs.Tag(fmt.Errorf("客户机网卡取证会话未准备好，请重试开机"), "apiErr.58eac476d8", nil)
 			}
 			return s.PE.Script(ctx, session, t)
 		}
@@ -239,7 +239,7 @@ func (s BootService) buildBootScript(ctx context.Context, mac string) (string, e
 				return "", err
 			}
 			if !ok {
-				return "", fmt.Errorf("客户机网卡取证会话未准备好，请重试开机")
+				return "", errs.Tag(fmt.Errorf("客户机网卡取证会话未准备好，请重试开机"), "apiErr.58eac476d8", nil)
 			}
 			return s.PE.Script(ctx, session, t)
 		}
@@ -290,7 +290,7 @@ func (s BootService) buildBootScript(ctx context.Context, mac string) (string, e
 					return "", err
 				}
 				if !ok {
-					return "", fmt.Errorf("客户机网卡取证会话未准备好，请重试开机")
+					return "", errs.Tag(fmt.Errorf("客户机网卡取证会话未准备好，请重试开机"), "apiErr.58eac476d8", nil)
 				}
 				return s.PE.Script(ctx, session, t)
 			}
@@ -544,8 +544,7 @@ func explainMissingSnapshot(err error, snapshot string) error {
 	if name == "" {
 		name = "（未命名）"
 	}
-	return fmt.Errorf("还原点 %s 的快照在存储池上已丢失，客户机无法从它开机。"+
-		"请在该配置下改用其它还原点（把它设为当前应用点），再删除这个已损坏的还原点。原因：%w", name, err)
+	return errs.Tag(fmt.Errorf("还原点 %s 的快照在存储池上已丢失，客户机无法从它开机。"+"请在该配置下改用其它还原点（把它设为当前应用点），再删除这个已损坏的还原点。原因：%w", name, err), "apiErr.b5842bee67", map[string]string{"a0": fmt.Sprintf("%s", name), "a1": fmt.Sprintf("%s", err)})
 }
 
 // MountScript 是镜像里烘焙的启动器开机时取的挂盘脚本，总是当前版本；

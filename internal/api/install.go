@@ -9,6 +9,7 @@ import (
 	"net/http"
 
 	"github.com/go-chi/chi/v5"
+	"github.com/tianwei/diskless/internal/control/errs"
 	"github.com/tianwei/diskless/internal/control/install"
 	"github.com/tianwei/diskless/internal/control/pe"
 	"github.com/tianwei/diskless/internal/domain"
@@ -75,7 +76,7 @@ func mountInstallationPublic(r chi.Router, svc InstallationService, off bool, lo
 		r.Body = http.MaxBytesReader(w, r.Body, 64<<10)
 		var report install.Report
 		if err := json.NewDecoder(r.Body).Decode(&report); err != nil {
-			http.Error(w, "安装回报格式无效", http.StatusBadRequest)
+			writeError(w, errs.Tag(errs.Invalid("安装回报格式无效"), "apiErr.3013fdbbf2", nil))
 			return
 		}
 		if writeError(w, svc.Report(r.Context(), token, report)) {

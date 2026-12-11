@@ -41,7 +41,8 @@ type EnvService struct {
 	// ReadWIM 可替换以便测试；默认读 WIM 头部。
 	ReadWIM func(path string) (WIMInfo, error)
 	// InUse 返回正在使用该环境的任务描述（如「客户机 前台02 的适配任务」），非空即拒绝删除；为 nil 不检查。
-	InUse func(ctx context.Context, envID string) (string, error)
+	InUse       func(ctx context.Context, envID string) (string, error)
+	InUseClient func(ctx context.Context, envID string) (string, error)
 }
 
 const (
@@ -66,10 +67,10 @@ func (s EnvService) ExtractForImage(ctx context.Context, imageID string) (Extrac
 		return ExtractResult{}, err
 	}
 	if img.Purpose == domain.ImagePurposeData {
-		return ExtractResult{}, errs.Invalid(fmt.Sprintf("「%s」是数据盘，里面没有恢复环境", img.Name))
+		return ExtractResult{}, errs.Tag(errs.Invalid(fmt.Sprintf("「%s」是数据盘，里面没有恢复环境", img.Name)), "apiErr.ace29d0160", map[string]string{"a0": fmt.Sprintf("%s", img.Name)})
 	}
 	if img.OSType != domain.OSTypeWindows {
-		return ExtractResult{}, errs.Invalid(fmt.Sprintf("「%s」不是 Windows 镜像，没有恢复环境可提取", img.Name))
+		return ExtractResult{}, errs.Tag(errs.Invalid(fmt.Sprintf("「%s」不是 Windows 镜像，没有恢复环境可提取", img.Name)), "apiErr.93617d0a9b", map[string]string{"a0": fmt.Sprintf("%s", img.Name)})
 	}
 	configID, snapshot, err := s.extractSource(ctx, img.ID)
 	if err != nil {
@@ -140,7 +141,7 @@ func (s EnvService) extractSource(ctx context.Context, imageID string) (string, 
 		return "", "", err
 	}
 	if len(configs) == 0 {
-		return "", "", errs.Invalid("镜像还没有配置，无法提取恢复环境")
+		return "", "", errs.Tag(errs.Invalid("镜像还没有配置，无法提取恢复环境"), "apiErr.d3fd8abe8b", nil)
 	}
 	cfg := configs[0]
 	for _, c := range configs {
@@ -169,7 +170,7 @@ func (s EnvService) extractSource(ctx context.Context, imageID string) (string, 
 		}
 	}
 	if latest == nil {
-		return "", "", errs.Invalid("镜像还没有就绪的还原点，无法提取恢复环境")
+		return "", "", errs.Tag(errs.Invalid("镜像还没有就绪的还原点，无法提取恢复环境"), "apiErr.dfc75ea429", nil)
 	}
 	return cfg.ID, strings.TrimPrefix(latest.Name, "@"), nil
 }
@@ -177,7 +178,7 @@ func (s EnvService) extractSource(ctx context.Context, imageID string) (string, 
 // UploadBCD 保存全局唯一的启动配置数据，重复上传即替换。
 func (s EnvService) UploadBCD(ctx context.Context, data []byte) (domain.WinPEEnv, error) {
 	if err := winpe.ValidateBCD(data); err != nil {
-		return domain.WinPEEnv{}, errs.Invalid(err.Error())
+		return domain.WinPEEnv{}, errs.AsInvalid(err)
 	}
 	filesDir, err := s.Storage.EnsureFilesDir(ctx)
 	if err != nil {
@@ -225,7 +226,7 @@ func (s EnvService) UploadADK(ctx context.Context, r io.Reader) (domain.WinPEEnv
 	}
 	zr, err := zip.OpenReader(tmp.Name())
 	if err != nil {
-		return domain.WinPEEnv{}, errs.Invalid("上传的不是 zip 包")
+		return domain.WinPEEnv{}, errs.Tag(errs.Invalid("上传的不是 zip 包"), "apiErr.049a93d6ff", nil)
 	}
 	defer zr.Close()
 
@@ -235,21 +236,21 @@ func (s EnvService) UploadADK(ctx context.Context, r io.Reader) (domain.WinPEEnv
 	}
 	mf, ok := entries[manifestName]
 	if !ok {
-		return domain.WinPEEnv{}, errs.Invalid("包里没有 manifest.json，不是 Build-NdWinPE.ps1 生成的适配环境包")
+		return domain.WinPEEnv{}, errs.Tag(errs.Invalid("包里没有 manifest.json，不是 Build-NdWinPE.ps1 生成的适配环境包"), "apiErr.62f64762d5", nil)
 	}
 	var manifest adkManifest
 	if err := readZipJSON(mf, &manifest); err != nil {
-		return domain.WinPEEnv{}, errs.Invalid("manifest.json 无法解析：" + err.Error())
+		return domain.WinPEEnv{}, errs.Tag(errs.Invalid("manifest.json 无法解析："+err.Error()), "apiErr.9f8136f3f2", map[string]string{"a0": fmt.Sprintf("%s", err.Error())})
 	}
 	if manifest.Kind != "ndwinpe" {
-		return domain.WinPEEnv{}, errs.Invalid("manifest.json 不是适配环境包的清单")
+		return domain.WinPEEnv{}, errs.Tag(errs.Invalid("manifest.json 不是适配环境包的清单"), "apiErr.555ba04868", nil)
 	}
 	for _, name := range []string{wimFileName, sdiFileName, bcdFileName} {
 		if _, ok := entries[name]; !ok {
-			return domain.WinPEEnv{}, errs.Invalid(fmt.Sprintf("包里缺少 %s", name))
+			return domain.WinPEEnv{}, errs.Tag(errs.Invalid(fmt.Sprintf("包里缺少 %s", name)), "apiErr.986b06b7fd", map[string]string{"a0": fmt.Sprintf("%s", name)})
 		}
 		if _, ok := manifest.Files[name]; !ok {
-			return domain.WinPEEnv{}, errs.Invalid(fmt.Sprintf("manifest.json 里没有 %s 的哈希", name))
+			return domain.WinPEEnv{}, errs.Tag(errs.Invalid(fmt.Sprintf("manifest.json 里没有 %s 的哈希", name)), "apiErr.98cc6625be", map[string]string{"a0": fmt.Sprintf("%s", name)})
 		}
 	}
 
@@ -267,7 +268,7 @@ func (s EnvService) UploadADK(ctx context.Context, r io.Reader) (domain.WinPEEnv
 		}
 		if !strings.EqualFold(sum, manifest.Files[name]) {
 			cleanup()
-			return domain.WinPEEnv{}, errs.Invalid(fmt.Sprintf("%s 的哈希与 manifest.json 不符，包可能损坏或被改动", name))
+			return domain.WinPEEnv{}, errs.Tag(errs.Invalid(fmt.Sprintf("%s 的哈希与 manifest.json 不符，包可能损坏或被改动", name)), "apiErr.7758098d51", map[string]string{"a0": fmt.Sprintf("%s", name)})
 		}
 		files[name] = sum
 	}
@@ -278,16 +279,16 @@ func (s EnvService) UploadADK(ctx context.Context, r io.Reader) (domain.WinPEEnv
 	}
 	if err := winpe.ValidateBCD(bcd); err != nil {
 		cleanup()
-		return domain.WinPEEnv{}, errs.Invalid(err.Error())
+		return domain.WinPEEnv{}, errs.AsInvalid(err)
 	}
 	info, err := s.readWIM(filepath.Join(dest, wimFileName))
 	if err != nil {
 		cleanup()
-		return domain.WinPEEnv{}, errs.Invalid("boot.wim 无法读取：" + err.Error())
+		return domain.WinPEEnv{}, errs.Tag(errs.Invalid("boot.wim 无法读取："+err.Error()), "apiErr.3c734893ac", errs.ErrArgs("a0", err))
 	}
 	if manifest.Build != 0 && info.Build != manifest.Build {
 		cleanup()
-		return domain.WinPEEnv{}, errs.Invalid(fmt.Sprintf("manifest.json 写的版本 %d 与 boot.wim 实际版本 %d 不符", manifest.Build, info.Build))
+		return domain.WinPEEnv{}, errs.Tag(errs.Invalid(fmt.Sprintf("manifest.json 写的版本 %d 与 boot.wim 实际版本 %d 不符", manifest.Build, info.Build)), "apiErr.846e67e9bb", map[string]string{"a0": fmt.Sprintf("%d", manifest.Build), "a1": fmt.Sprintf("%d", info.Build)})
 	}
 	env := domain.WinPEEnv{
 		ID: "winpe-" + filepath.Base(dest), Kind: domain.WinPEEnvADK,
@@ -358,13 +359,29 @@ func (s EnvService) Delete(ctx context.Context, id string) error {
 	if err != nil {
 		return err
 	}
-	if s.InUse != nil {
+	if s.InUseClient != nil {
+		client, err := s.InUseClient(ctx, id)
+		if err != nil {
+			return err
+		}
+		if client != "" {
+			who := fmt.Sprintf("客户机「%s」的 WinPE 任务", client)
+			args := map[string]string{
+				"a0":      who,
+				"a0_code": "errPhrase.peTaskForClient",
+			}
+			if raw, merr := json.Marshal(map[string]string{"name": client}); merr == nil {
+				args["a0_args"] = string(raw)
+			}
+			return errs.Tag(errs.Conflict(fmt.Sprintf("这份适配环境正被%s使用，请等它结束后再删除", who)), "apiErr.11425a776e", args)
+		}
+	} else if s.InUse != nil {
 		who, err := s.InUse(ctx, id)
 		if err != nil {
 			return err
 		}
 		if who != "" {
-			return errs.Conflict(fmt.Sprintf("这份适配环境正被%s使用，请等它结束后再删除", who))
+			return errs.Tag(errs.Conflict(fmt.Sprintf("这份适配环境正被%s使用，请等它结束后再删除", who)), "apiErr.11425a776e", map[string]string{"a0": fmt.Sprintf("%s", who)})
 		}
 	}
 	filesDir, err := s.Storage.EnsureFilesDir(ctx)
@@ -385,7 +402,7 @@ func (s EnvService) Delete(ctx context.Context, id string) error {
 func localEnvDir(filesDir string, env domain.WinPEEnv) (string, error) {
 	dir := filepath.Clean(env.Dir)
 	if filepath.Base(filepath.Dir(dir)) != "winpe" {
-		return "", fmt.Errorf("适配环境目录 %s 不在文件库 winpe 目录里", env.Dir)
+		return "", errs.Tag(fmt.Errorf("适配环境目录 %s 不在文件库 winpe 目录里", env.Dir), "apiErr.b8d2e700b6", map[string]string{"a0": fmt.Sprintf("%s", env.Dir)})
 	}
 	return filepath.Join(filesDir, "winpe", filepath.Base(dir)), nil
 }

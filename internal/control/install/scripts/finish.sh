@@ -6,7 +6,7 @@ report_failure() {
   rc=$?
   if [ "$rc" -ne 0 ]; then
     curl -fsS --max-time 30 --data-binary @/tmp/nd-install.log "${BASE}log/install.log" || true
-    curl -fsS --max-time 30 -H 'Content-Type: application/json' --data '{"attempt":__ATTEMPT__,"phase":"failed","message":"Ubuntu 无盘启动准备失败，请查看安装日志"}' "${BASE}report" || true
+    curl -fsS --max-time 30 -H 'Content-Type: application/json' --data '{"attempt":__ATTEMPT__,"phase":"failed","message":"Ubuntu 无盘启动准备失败，请查看安装日志","message_code":"install.report.ubuntuPrepFailed"}' "${BASE}report" || true
   fi
 }
 trap report_failure EXIT
@@ -68,4 +68,4 @@ ln -sf ../nd-iso-startup.service /target/etc/systemd/system/multi-user.target.wa
 ln -sf ../nd-datadisks.service /target/etc/systemd/system/multi-user.target.wants/nd-datadisks.service
 rm -rf /target/var/lib/cloud/instances
 curl -fsS --max-time 30 --data-binary @/tmp/nd-install.log "${BASE}log/install.log"
-curl -fsS --max-time 30 -H 'Content-Type: application/json' --data '{"attempt":__ATTEMPT__,"phase":"initializing","progress":90,"message":"Ubuntu 安装与启动准备完成，正在验证首次启动"}' "${BASE}report"
+curl -fsS --max-time 30 -H 'Content-Type: application/json' --data '{"attempt":__ATTEMPT__,"phase":"initializing","progress":90,"message":"Ubuntu 安装与启动准备完成，正在验证首次启动","message_code":"install.report.ubuntuReady"}' "${BASE}report"

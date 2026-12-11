@@ -7,6 +7,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/tianwei/diskless/internal/control/errs"
 )
 
 // —— 栅栏的两半：抬升下限，以及把结果记下来 ——
@@ -108,7 +110,9 @@ func TestPlannedSwitchRefusesOnAStandby(t *testing.T) {
 func TestPlannedSwitchKeepsTheRoleWhenTheDrainFails(t *testing.T) {
 	c, exits := newTestController(t)
 	_ = WriteRoleState(c.RoleFile, RoleState{Role: "active", Epoch: 5})
-	c.SyncBeforeSwitch = func(context.Context) error { return errors.New("对端未追平") }
+	c.SyncBeforeSwitch = func(context.Context) error {
+		return errs.Tag(errors.New("主机还没有数据池"), "apiErr.repl.noDataPool", nil)
+	}
 
 	err := (StatusService{Controller: c}).PlannedSwitch(context.Background())
 	if err == nil {
@@ -116,6 +120,9 @@ func TestPlannedSwitchKeepsTheRoleWhenTheDrainFails(t *testing.T) {
 	}
 	if !strings.Contains(err.Error(), "已保持主机身份") {
 		t.Fatalf("理由要说清本机仍是主机：%v", err)
+	}
+	if code, args := errs.Code(err); code != "apiErr.e546053edb" || args["a0_code"] != "apiErr.repl.noDataPool" {
+		t.Fatalf("planned switch drain failure must embed inner error code: code=%q args=%#v", code, args)
 	}
 	rs, _ := ReadRoleState(c.RoleFile)
 	if rs.Role != "active" {
@@ -600,6 +607,9 @@ func TestPlannedSwitchRefusesWhileAHealthyStandbyLacksTheFinalRound(t *testing.T
 	}
 	if !strings.Contains(err.Error(), "已保持主机身份") {
 		t.Fatalf("理由要说清本机仍是主机：%v", err)
+	}
+	if code, args := errs.Code(err); code != "apiErr.e546053edb" || args["a0_code"] != "apiErr.8a47b3d5d5" || !strings.Contains(args["a0_args"], "errPhrase.standbyAt") {
+		t.Fatalf("standby lag refusal must embed structured standby items: code=%q args=%#v", code, args)
 	}
 	if rs, _ := ReadRoleState(c.RoleFile); rs.Role != "active" || len(*exits) != 0 {
 		t.Fatalf("拒绝后必须仍是主机且不重启：%+v exits=%v", rs, *exits)

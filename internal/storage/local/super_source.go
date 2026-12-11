@@ -2,7 +2,9 @@ package local
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
+	"strconv"
 	"strings"
 
 	"github.com/tianwei/diskless/internal/storage"
@@ -37,6 +39,46 @@ func (e SuperCloneForeign) Error() string {
 	}
 	return fmt.Sprintf("请先把超管机 %s 所在分组%s，或在超管页放弃这台机器的修改后再开机：它的%s（含未保存的修改）来自%s，"+
 		"分组现在要用配置 %s", mac, back, disk, have, e.Want)
+}
+
+func (e SuperCloneForeign) ErrorCode() string {
+	if e.Saving {
+		return "storageErr.superCloneForeign.save"
+	}
+	return "storageErr.superCloneForeign.boot"
+}
+
+func (e SuperCloneForeign) ErrorArgs() map[string]string {
+	args := map[string]string{
+		"mac":  displayMAC(e.MAC),
+		"want": e.Want,
+	}
+	if e.LUN > 0 {
+		args["disk"] = fmt.Sprintf("数据盘（LUN %d）", e.LUN)
+		args["disk_code"] = "errPhrase.dataDiskLun"
+		if raw, err := json.Marshal(map[string]string{"lun": strconv.Itoa(e.LUN)}); err == nil {
+			args["disk_args"] = string(raw)
+		}
+	} else {
+		args["disk"] = "系统盘"
+		args["disk_code"] = "errPhrase.bareSystemDisk"
+	}
+	if e.Have != "" {
+		args["have"] = "配置 " + e.Have
+		args["have_code"] = "errPhrase.configNamed"
+		if raw, err := json.Marshal(map[string]string{"name": e.Have}); err == nil {
+			args["have_args"] = string(raw)
+			args["back_args"] = string(raw)
+		}
+		args["back"] = "改回配置 " + e.Have
+		args["back_code"] = "errPhrase.switchBackConfigNamed"
+	} else {
+		args["have"] = "来源不明的配置"
+		args["have_code"] = "errPhrase.unknownSourceConfig"
+		args["back"] = "改回原来的配置"
+		args["back_code"] = "errPhrase.switchBackOriginalConfig"
+	}
+	return args
 }
 
 // displayMAC 给规范化的 MAC 加冒号，与界面和设备标签上的写法一致。

@@ -9,6 +9,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/tianwei/diskless/internal/control/errs"
 	"github.com/tianwei/diskless/internal/storage"
 	"github.com/tianwei/diskless/internal/storage/iscsi"
 )
@@ -22,7 +23,7 @@ func (a *Agent) PublishDataDisk(ctx context.Context, req storage.PublishDataDisk
 		return storage.PublishDataDiskResult{}, fmt.Errorf("mac is required")
 	}
 	if req.LUN < 1 {
-		return storage.PublishDataDiskResult{}, fmt.Errorf("仅数据盘支持在线发布，系统盘需关机后保存")
+		return storage.PublishDataDiskResult{}, errs.Tag(fmt.Errorf("仅数据盘支持在线发布，系统盘需关机后保存"), "apiErr.95c4033c9b", nil)
 	}
 	if strings.TrimSpace(req.ConfigID) == "" || strings.TrimSpace(req.ReductionName) == "" {
 		return storage.PublishDataDiskResult{}, fmt.Errorf("config and reduction are required")
@@ -89,7 +90,7 @@ func (a *Agent) recloneDataDisk(ctx context.Context, req storage.PublishDataDisk
 		return err
 	}
 	if len(snaps) == 0 {
-		return fmt.Errorf("%s 无可用还原点，无法重新挂载数据盘", req.ConfigID)
+		return errs.Tag(fmt.Errorf("%s 无可用还原点，无法重新挂载数据盘", req.ConfigID), "apiErr.90340ad3c2", map[string]string{"a0": fmt.Sprintf("%s", req.ConfigID)})
 	}
 	return top.ensureCloned(ctx, configDataset+"@"+snaps[len(snaps)-1], dataset)
 }

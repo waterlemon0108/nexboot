@@ -19,12 +19,12 @@ import (
 )
 
 var (
-	ErrConfigExists          = errs.Conflict("配置已存在")
-	ErrConfigInUse           = errs.Conflict("配置正在使用中")
-	ErrConfigNameRequired    = errs.Invalid("配置名称必填")
-	ErrConfigReductionNeeded = errs.Invalid("必须选择还原点")
-	ErrReductionMismatch     = errs.Invalid("还原点不属于源配置")
-	ErrConfigHasDependents   = errs.Conflict("该配置正被其它对象占用")
+	ErrConfigExists          = errs.Tag(errs.Conflict("配置已存在"), "apiErr.ff64ee87d6", nil)
+	ErrConfigInUse           = errs.Tag(errs.Conflict("配置正在使用中"), "apiErr.98d7884db3", nil)
+	ErrConfigNameRequired    = errs.Tag(errs.Invalid("配置名称必填"), "apiErr.e7fb4fd939", nil)
+	ErrConfigReductionNeeded = errs.Tag(errs.Invalid("必须选择还原点"), "apiErr.a70e3882d1", nil)
+	ErrReductionMismatch     = errs.Tag(errs.Invalid("还原点不属于源配置"), "apiErr.0a4654567a", nil)
+	ErrConfigHasDependents   = errs.Tag(errs.Conflict("该配置正被其它对象占用"), "apiErr.b4af0f4ccf", nil)
 )
 
 type ConfigService struct {
@@ -44,7 +44,7 @@ func (s ConfigService) catalogueBusy(action string, ids ...string) error {
 		return nil
 	}
 	if standbys := s.Replicating(ids...); len(standbys) > 0 {
-		return errs.Conflict(fmt.Sprintf("请待备机 %s 同步完成后再%s：它正在同步这些数据，同步期间删不掉", strings.Join(standbys, "、"), action))
+		return errs.Tag(errs.Conflict(fmt.Sprintf("请待备机 %s 同步完成后再%s：它正在同步这些数据，同步期间删不掉", strings.Join(standbys, "、"), action)), "apiErr.ab9c4a84f5", map[string]string{"a0": fmt.Sprintf("%s", strings.Join(standbys, "、")), "a1": fmt.Sprintf("%s", action)})
 	}
 	return nil
 }
@@ -332,8 +332,7 @@ func (s ConfigService) Merge(ctx context.Context, configID string) (ConfigTaskRe
 				applied = displayNameOf(r)
 			}
 		}
-		return ConfigTaskResult{}, errs.Conflict(fmt.Sprintf("配置「%s」当前应用的是还原点「%s」，不是最新的「%s」；合并会用「%s」的内容并撤掉这次回滚。要以「%s」为准，请对它用「覆盖原镜像」",
-			cfg.Name, applied, displayNameOf(*latest), displayNameOf(*latest), applied))
+		return ConfigTaskResult{}, errs.Tag(errs.Conflict(fmt.Sprintf("配置「%s」当前应用的是还原点「%s」，不是最新的「%s」；合并会用「%s」的内容并撤掉这次回滚。要以「%s」为准，请对它用「覆盖原镜像」", cfg.Name, applied, displayNameOf(*latest), displayNameOf(*latest), applied)), "apiErr.06a1ab324f", map[string]string{"a0": fmt.Sprintf("%s", cfg.Name), "a1": fmt.Sprintf("%s", applied), "a2": fmt.Sprintf("%s", displayNameOf(*latest)), "a3": fmt.Sprintf("%s", displayNameOf(*latest)), "a4": fmt.Sprintf("%s", applied)})
 	}
 	return s.mergeInto(ctx, cfg, "", reductionNames(reductions))
 }
@@ -349,7 +348,7 @@ func (s ConfigService) OverwriteImage(ctx context.Context, reductionID string) (
 		return ConfigTaskResult{}, err
 	}
 	if red.Status != domain.ReductionStatusReady {
-		return ConfigTaskResult{}, errs.Conflict(fmt.Sprintf("还原点「%s」还没就绪，请等它完成后再覆盖", displayNameOf(red)))
+		return ConfigTaskResult{}, errs.Tag(errs.Conflict(fmt.Sprintf("还原点「%s」还没就绪，请等它完成后再覆盖", displayNameOf(red))), "apiErr.acd95955a9", map[string]string{"a0": fmt.Sprintf("%s", displayNameOf(red))})
 	}
 	cfg, err := s.Store.Configs().Get(ctx, red.ConfigID)
 	if err != nil {
@@ -405,8 +404,11 @@ func (s ConfigService) mergeInto(ctx context.Context, cfg domain.Config, rollbac
 		if item.ID == configID {
 			continue
 		}
-		if users := ix.describeConfigUsers(item.ID); len(users) > 0 {
-			return ConfigTaskResult{}, blocked(ErrConfigInUse, fmt.Sprintf("合并会删除配置「%s」，请先让 %s 改用别的配置", item.Name, strings.Join(users, "、")))
+		if users, itemsJSON := ix.describeConfigUserItems(item.ID); len(users) > 0 {
+			joined := strings.Join(users, "、")
+			return ConfigTaskResult{}, blockedCoded(ErrConfigInUse, "errPhrase.mergeConfigInUse",
+				fmt.Sprintf("合并会删除配置「%s」，请先让 %s 改用别的配置", item.Name, joined),
+				map[string]string{"name": item.Name, "users": joined, "users_items": itemsJSON})
 		}
 	}
 	if clones := ix.clonesUsingConfig(configID); len(clones) > 0 {
@@ -414,7 +416,10 @@ func (s ConfigService) mergeInto(ctx context.Context, cfg domain.Config, rollbac
 		for _, clone := range clones {
 			macs = append(macs, formatMAC(clone.TerminalMAC))
 		}
-		return ConfigTaskResult{}, blocked(ErrConfigInUse, fmt.Sprintf("请先关闭正在使用该配置的客户机：%s", strings.Join(macs, "、")))
+		joined := strings.Join(macs, "、")
+		return ConfigTaskResult{}, blockedCoded(ErrConfigInUse, "errPhrase.configClonesRunning",
+			fmt.Sprintf("请先关闭正在使用该配置的客户机：%s", joined),
+			map[string]string{"clients": joined})
 	}
 	var deleteIDs []string
 	for _, item := range configs {
@@ -598,7 +603,7 @@ func (s ConfigService) ensureNoDependents(ctx context.Context, configID string, 
 		return nil, err
 	}
 	if len(blockers) > 0 {
-		return nil, blocked(ErrConfigHasDependents, explainBlockers(ctx, s.Store, blockers, "该配置"))
+		return nil, blockedPhrases(ErrConfigHasDependents, explainBlockerPhrases(ctx, s.Store, blockers, "该配置"))
 	}
 	return idle, nil
 }
@@ -616,7 +621,7 @@ func (s ConfigService) ensureNotLastConfig(ctx context.Context, cfg domain.Confi
 	if img, err := s.Store.Images().Get(ctx, cfg.ImageID); err == nil {
 		name = img.Name
 	}
-	return errs.Conflict(fmt.Sprintf("配置「%s」是镜像「%s」的最后一个配置，删掉它镜像就没法再分配给分组；不要这个镜像了请直接删除镜像，否则先新建另一个配置", cfg.Name, name))
+	return errs.Tag(errs.Conflict(fmt.Sprintf("配置「%s」是镜像「%s」的最后一个配置，删掉它镜像就没法再分配给分组；不要这个镜像了请直接删除镜像，否则先新建另一个配置", cfg.Name, name)), "apiErr.fa9599147a", map[string]string{"a0": fmt.Sprintf("%s", cfg.Name), "a1": fmt.Sprintf("%s", name)})
 }
 
 func (s ConfigService) ensureConfigNotInUse(ctx context.Context, configID string) error {
@@ -625,7 +630,11 @@ func (s ConfigService) ensureConfigNotInUse(ctx context.Context, configID string
 		return err
 	}
 	if ix.configInUse(configID) {
-		return blocked(ErrConfigInUse, "请先让 "+strings.Join(ix.describeConfigUsers(configID), "、")+" 改用别的配置，再删除它")
+		users, itemsJSON := ix.describeConfigUserItems(configID)
+		joined := strings.Join(users, "、")
+		return blockedCoded(ErrConfigInUse, "errPhrase.configInUse",
+			"请先让 "+joined+" 改用别的配置，再删除它",
+			map[string]string{"users": joined, "users_items": itemsJSON})
 	}
 	return nil
 }

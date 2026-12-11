@@ -12,6 +12,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/tianwei/diskless/internal/control/errs"
 )
 
 // 角色由 keepalived 决定，靠标记文件跨重启保存：不能放 DB（激活时 DB 会被对端副本替换），
@@ -100,8 +102,7 @@ type PeerStatusClient interface {
 
 // ErrNoDBCopy 表示备机从未收到对端目录库：此时激活会在满是镜像的池旁边启动一个空产品。
 // 强制激活解决不了这个问题，运维应先让复制走通，或把仍有数据的那台重新拉起当主机。
-var ErrNoDBCopy = errors.New("备机尚未收到主机的数据库副本，激活会丢失全部分组与客户机配置。" +
-	"请先让复制走通（确认对端在服务、本机能拉到目录），或把仍有数据的那台重新作为主机启动")
+var ErrNoDBCopy = errs.Tag(errors.New("备机尚未收到主机的数据库副本，激活会丢失全部分组与客户机配置。"+"请先让复制走通（确认对端在服务、本机能拉到目录），或把仍有数据的那台重新作为主机启动"), "apiErr.b8363951b1", nil)
 
 // Controller 承载一次角色切换，从请求到重启。
 type Controller struct {
@@ -194,7 +195,8 @@ func (c *Controller) Activate(ctx context.Context, reason string) error {
 	defer c.activating.Unlock()
 	err := c.activate(ctx, reason)
 	if err != nil {
-		c.setPhase("refused", err.Error())
+		code, args := errs.Code(err)
+		c.setPhaseCoded("refused", err.Error(), code, args)
 	}
 	return err
 }
@@ -360,11 +362,9 @@ func servingRefusal(st PeerStatus, epoch int64) error {
 		who = "节点 " + st.NodeID
 	}
 	if st.HoldsVIP {
-		return fmt.Errorf("%s仍持有虚 IP 并在提供服务，拒绝激活以避免双写。"+
-			"若确认它已死，请先在该节点停止服务", who)
+		return errs.Tag(fmt.Errorf("%s仍持有虚 IP 并在提供服务，拒绝激活以避免双写。"+"若确认它已死，请先在该节点停止服务", who), "apiErr.df554d0ff2", map[string]string{"a0": fmt.Sprintf("%s", who)})
 	}
-	return fmt.Errorf("%s仍在提供服务（epoch %d ≥ %d），拒绝激活以避免双写。"+
-		"若确认它已死，请先在该节点停止服务", who, st.Epoch, epoch+1)
+	return errs.Tag(fmt.Errorf("%s仍在提供服务（epoch %d ≥ %d），拒绝激活以避免双写。"+"若确认它已死，请先在该节点停止服务", who, st.Epoch, epoch+1), "apiErr.75705f232b", map[string]string{"a0": fmt.Sprintf("%s", who), "a1": fmt.Sprintf("%d", st.Epoch), "a2": fmt.Sprintf("%d", epoch+1)})
 }
 
 // ObservePeers 探测每个对端一次，只为记住集群 epoch 爬到多高，不做任何决定。
@@ -540,7 +540,7 @@ func DefaultRoleFile(stateDir string) string { return filepath.Join(stateDir, "h
 
 // ErrNotActive 表示「问错了机器」。单独设哨兵是因为另一种拒绝（排空未完成）需要相反的处理：
 // 在本机等待重试而不是去别处重发；合成一个状态码运维就分不清。
-var ErrNotActive = errors.New("只有主机可以发起计划切换，请到主机上操作")
+var ErrNotActive = errs.Tag(errors.New("只有主机可以发起计划切换，请到主机上操作"), "apiErr.339fcd40af", nil)
 
 // IsNotActive 判断拒绝原因是否为「本节点不是主机」。
 func IsNotActive(err error) bool { return errors.Is(err, ErrNotActive) }
@@ -560,8 +560,9 @@ func (c *Controller) PlannedSwitch(ctx context.Context) error {
 			if c.Gate != nil && c.State().Role == "active" {
 				c.Gate.Open()
 			}
-			return fmt.Errorf("切换前同步未完成，已保持主机身份: %w", err)
+			return errs.Tag(fmt.Errorf("切换前同步未完成，已保持主机身份: %w", err), "apiErr.e546053edb", errs.ErrArgs("a0", err))
 		}
+
 		// 排空看的是本机「发出去了」，备机收没收下要问它自己。没收下的备机拿到 VIP 会以落后为由
 		// 让出、VIP 再回来，来回漂十分钟；不如现在拒绝，让运维先修它的复制。
 		if err := c.standbysHold(ctx, c.mark(ctx)); err != nil {
@@ -571,7 +572,7 @@ func (c *Controller) PlannedSwitch(ctx context.Context) error {
 			if c.Gate != nil && c.State().Role == "active" {
 				c.Gate.Open()
 			}
-			return fmt.Errorf("切换前同步未完成，已保持主机身份: %w", err)
+			return errs.Tag(fmt.Errorf("切换前同步未完成，已保持主机身份: %w", err), "apiErr.e546053edb", errs.ErrArgs("a0", err))
 		}
 	}
 	return c.standby(ctx, "planned switch", plannedSwitchAnswer)
@@ -598,7 +599,13 @@ func (c *Controller) standbysHold(ctx context.Context, target string) error {
 		if len(probes) == 0 && c.Peer != nil {
 			probes = []PeerStatusClient{c.Peer}
 		}
+		type standbyLagItem struct {
+			Code string            `json:"code"`
+			Args map[string]string `json:"args"`
+			Text string            `json:"text"`
+		}
 		var behind []string
+		var items []standbyLagItem
 		for _, p := range probes {
 			pctx, cancel := context.WithTimeout(ctx, peerProbeTimeout)
 			st, err := p.Status(pctx)
@@ -607,19 +614,30 @@ func (c *Controller) standbysHold(ctx context.Context, target string) error {
 				continue
 			}
 			if markNewer(target, st.Mark) {
-				who := "对端"
-				if st.NodeID != "" {
-					who = "节点 " + st.NodeID
+				peer := answeredPeer{status: st}
+				at := markClock(st.Mark)
+				text := fmt.Sprintf("%s（停在 %s）", peer.who(), at)
+				behind = append(behind, text)
+				itemArgs := map[string]string{"at": at}
+				peer.embedWho(itemArgs, "who")
+				if markTime(st.Mark) <= 0 {
+					itemArgs["at_code"] = "errPhrase.noRecord"
 				}
-				behind = append(behind, fmt.Sprintf("%s（停在 %s）", who, markClock(st.Mark)))
+				items = append(items, standbyLagItem{Code: "errPhrase.standbyAt", Args: itemArgs, Text: text})
 			}
 		}
 		if len(behind) == 0 {
 			return nil
 		}
 		if !time.Now().Before(deadline) {
-			return fmt.Errorf("备机未持有最后一轮（%s）：%s。它接任会因目录落后而拒绝，请先检查它的复制状态",
-				markClock(target), strings.Join(behind, "、"))
+			args := map[string]string{"a0": markClock(target), "a1": strings.Join(behind, "、")}
+			if markTime(target) <= 0 {
+				args["a0_code"] = "errPhrase.noRecord"
+			}
+			if raw, err := json.Marshal(items); err == nil {
+				args["a1_items"] = string(raw)
+			}
+			return errs.Tag(fmt.Errorf("备机未持有最后一轮（%s）：%s。它接任会因目录落后而拒绝，请先检查它的复制状态", markClock(target), strings.Join(behind, "、")), "apiErr.8a47b3d5d5", args)
 		}
 		select {
 		case <-ctx.Done():
@@ -683,7 +701,7 @@ func (s StatusService) Status(ctx context.Context) (APIStatus, error) {
 // SetRate 保存大流量限速，下一条流生效。
 func (s StatusService) SetRate(ctx context.Context, mbps int) error {
 	if s.SaveRate == nil {
-		return fmt.Errorf("限速设置在本节点不可用")
+		return errs.Tag(fmt.Errorf("限速设置在本节点不可用"), "apiErr.c102f83a74", nil)
 	}
 	return s.SaveRate(ctx, mbps)
 }

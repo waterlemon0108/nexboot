@@ -18,6 +18,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/tianwei/diskless/internal/control/errs"
 	"github.com/tianwei/diskless/internal/domain"
 	"github.com/tianwei/diskless/internal/storage"
 	"github.com/tianwei/diskless/internal/storage/iscsi"
@@ -77,6 +78,7 @@ type ZFS interface {
 	AddSpare(ctx context.Context, name string, disks []string) error
 	RemoveSpare(ctx context.Context, name, disk string) error
 	RaidzExpansion(ctx context.Context, name string) (bool, string)
+	RaidzInfo(ctx context.Context, name string) zfs.RaidzInfo
 	ReplaceDisk(ctx context.Context, name, oldDisk, newDisk string) error
 	AddReadCache(ctx context.Context, name string, disks []string) error
 	RemoveReadCache(ctx context.Context, name, disk string) error
@@ -557,7 +559,7 @@ func (a *Agent) cleanupClientClones(ctx context.Context, mac string, keep []stri
 	return nil
 }
 
-var errAdaptationOwnsTarget = errors.New("请等待机型适配任务结束后重试")
+var errAdaptationOwnsTarget = errs.Tag(errors.New("请等待机型适配任务结束后重试"), "apiErr.ccabe90427", nil)
 
 // Called with this MAC's lifecycle lock held. CLIENT and ADAPT share the target
 // and backstore names; an old CLIENT dataset does not prove ownership of LUN 0.
@@ -565,11 +567,13 @@ func (a *Agent) ordinaryTargetAvailable(mac string, datasets []string) error {
 	for _, dataset := range datasets {
 		c := storage.Classify(datasetName(dataset))
 		if c.Kind == storage.CarrierInstallation && c.MAC == storage.NormalizeMAC(mac) {
-			return fmt.Errorf("请等待客户机 %s 的系统安装任务结束后重试", c.MAC)
+			return errs.Tag(fmt.Errorf("请等待客户机 %s 的系统安装任务结束后重试", c.MAC), "apiErr.1afece51bd", map[string]string{"a0": fmt.Sprintf("%s", c.MAC)})
 		}
 	}
 	if slices.Contains(datasets, a.zfs.Dataset(storage.ModelAdaptCloneName(mac))) {
-		return fmt.Errorf("%w：客户机 %s 的适配盘正在使用", errAdaptationOwnsTarget, storage.NormalizeMAC(mac))
+		args := map[string]string{"a1": storage.NormalizeMAC(mac)}
+		errs.EmbedArg(args, "a0", errAdaptationOwnsTarget)
+		return errs.Tag(fmt.Errorf("%w：客户机 %s 的适配盘正在使用", errAdaptationOwnsTarget, storage.NormalizeMAC(mac)), "apiErr.90d3343b36", args)
 	}
 	return nil
 }
@@ -969,8 +973,7 @@ func validateImportFilePath(sourcePath, rootPath string) (string, error) {
 	// zfs receive 能识别 gzip，qemu-img 不能且不报错：会把压缩数据当作几 KB 的裸盘，
 	// 导入一个空镜像。
 	if isDiskImageFile(lower) && fileLooksGzipped(sourcePath) {
-		return "", fmt.Errorf("%s 是 gzip 压缩文件，磁盘镜像不支持压缩导入：请先解压，或改用 .zfs.gz 镜像流",
-			filepath.Base(sourcePath))
+		return "", errs.Tag(fmt.Errorf("%s 是 gzip 压缩文件，磁盘镜像不支持压缩导入：请先解压，或改用 .zfs.gz 镜像流", filepath.Base(sourcePath)), "apiErr.9831e12baf", map[string]string{"a0": fmt.Sprintf("%s", filepath.Base(sourcePath))})
 	}
 	if !filepath.IsAbs(sourcePath) {
 		return "", fmt.Errorf("image file path must be absolute")
@@ -1047,7 +1050,7 @@ func (a *Agent) importDir(ctx context.Context, dir string) (string, error) {
 	}
 	files, err := a.EnsureFilesDir(ctx)
 	if err != nil {
-		return "", fmt.Errorf("请先创建存储池：上传和导入的文件存放在存储池的 imports 目录（%v）", err)
+		return "", errs.Tag(fmt.Errorf("请先创建存储池：上传和导入的文件存放在存储池的 imports 目录（%v）", err), "apiErr.25b8af45d8", map[string]string{"a0": fmt.Sprintf("%v", err)})
 	}
 	return filepath.Join(files, "imports"), nil
 }
@@ -1479,14 +1482,14 @@ func (a *Agent) rebuildBackupPreserving(ctx context.Context, root, target, snaps
 		}
 		// 失败的接收会在原名下留残片（recv -s），挡住改回原名；残片不能用，删掉放回旧副本。
 		if drop := a.zfs.Destroy(ctx, target); drop != nil && !zfs.IsNotExist(drop) {
-			return fmt.Errorf("备份重建失败，收到一半的残片挡住了原名：请人工删除 %s 后把 %s 改回 %s（原因：%w）",
-				target, aside, target, err)
+			return errs.Tag(fmt.Errorf("备份重建失败，收到一半的残片挡住了原名：请人工删除 %s 后把 %s 改回 %s（原因：%w）", target, aside, target, err), "apiErr.df91e1298c", map[string]string{"a0": fmt.Sprintf("%s", target), "a1": fmt.Sprintf("%s", aside), "a2": fmt.Sprintf("%s", target), "a3": fmt.Sprintf("%s", err)})
 		}
 		if back := a.zfs.Rename(ctx, aside, target); back != nil {
-			return fmt.Errorf("备份重建失败且旧备份未能改回原名：请人工把 %s 改回 %s（原因：%w）", aside, target, err)
+			return errs.Tag(fmt.Errorf("备份重建失败且旧备份未能改回原名：请人工把 %s 改回 %s（原因：%w）", aside, target, err), "apiErr.dbb5d2b7e9", map[string]string{"a0": fmt.Sprintf("%s", aside), "a1": fmt.Sprintf("%s", target), "a2": fmt.Sprintf("%s", err)})
 		}
 		return err
 	}
+
 	// 新副本已完整落地；这一份和更早崩溃留下的挪开副本都不再需要。
 	leftovers, err := a.zfs.ListAsideCopies(ctx, target)
 	if err != nil {
@@ -2108,7 +2111,9 @@ func (a *Agent) PoolStatus(ctx context.Context, name string) (domain.PoolStatus,
 	}
 	// 只有 raidz 能逐盘扩展；其它布局不查，免得每次刷新多跑两条命令。
 	if status.Layout.RaidzParity() > 0 {
-		out.RaidzExpandable, out.RaidzExpandNote = a.zfs.RaidzExpansion(ctx, name)
+		info := a.zfs.RaidzInfo(ctx, name)
+		out.RaidzExpandable, out.RaidzExpandNote = info.OK, info.Note
+		out.RaidzExpandCode, out.RaidzExpandArgs = info.Code, info.Args
 	}
 	return out, nil
 }

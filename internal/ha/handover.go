@@ -10,6 +10,8 @@ import (
 	"net/url"
 	"strings"
 	"time"
+
+	"github.com/tianwei/diskless/internal/control/errs"
 )
 
 // 交接中写入者一侧（接任一侧见 takeover.go）。
@@ -18,7 +20,7 @@ import (
 
 // ErrWriterServing 表示写入者因持有 VIP 并在服务而拒绝交接：它活着且在主事，请求方不得接任。
 // 不同于打不出轮次，那表示它已无力交出任何东西。
-var ErrWriterServing = errors.New("本节点持有虚 IP 并在提供服务，不交出主机身份")
+var ErrWriterServing = errs.Tag(errors.New("本节点持有虚 IP 并在提供服务，不交出主机身份"), "apiErr.86c8f3d3f3", nil)
 
 // defaultHandoverHold 是写入者为等接任节点而保持关闭改动的时长，超过就认为对方已不在，继续工作。
 const defaultHandoverHold = 5 * time.Minute
@@ -39,13 +41,17 @@ func (c *Controller) PrepareHandover(ctx context.Context, to string) (string, er
 		return "", ErrWriterServing
 	}
 	if c.StampFinalRound == nil {
-		return "", errors.New("本节点没有配置目录复制，无法交接")
+		return "", errs.Tag(errors.New("本节点没有配置目录复制，无法交接"), "apiErr.3aefcdfba8", nil)
 	}
+	toLabel := to
+	handoverArgs := map[string]string{"node": to}
 	if to == "" {
-		to = "对端"
+		toLabel = "对端"
+		handoverArgs["node"] = "对端"
+		handoverArgs["node_code"] = "errPhrase.peer"
 	}
 	// 先关闸再打标：这一轮之后不能再有任何写入落地。
-	c.Gate.Close(fmt.Sprintf("正在把主机身份交给节点 %s，交接完成前不接受改动，请稍后在虚 IP 上重试", to), "")
+	c.Gate.CloseCoded(fmt.Sprintf("正在把主机身份交给节点 %s，交接完成前不接受改动，请稍后在虚 IP 上重试", toLabel), "", "ha.gate.handingOver", handoverArgs)
 	marker, err := c.StampFinalRound(ctx, c.handoverHold())
 	if err != nil {
 		c.releaseHandover()
@@ -146,9 +152,13 @@ func (p Peer) post(ctx context.Context, path string) (*http.Response, error) {
 	if resp.StatusCode != http.StatusOK {
 		body, _ := io.ReadAll(io.LimitReader(resp.Body, 512))
 		_ = resp.Body.Close()
-		err := fmt.Errorf("对端 %s 返回 %d: %s", p.BaseURL, resp.StatusCode, strings.TrimSpace(string(body)))
+		err := errs.Tag(fmt.Errorf("对端 %s 返回 %d: %s", p.BaseURL, resp.StatusCode, strings.TrimSpace(string(body))), "apiErr.35e465251f", map[string]string{"a0": fmt.Sprintf("%s", p.BaseURL), "a1": fmt.Sprintf("%d", resp.StatusCode), "a2": fmt.Sprintf("%s", strings.TrimSpace(string(body)))})
+
 		if resp.StatusCode == http.StatusLocked {
-			return nil, fmt.Errorf("%w（%v）", ErrWriterServing, err)
+			args := map[string]string{}
+			errs.EmbedArg(args, "a0", ErrWriterServing)
+			errs.EmbedArg(args, "a1", err)
+			return nil, errs.Tag(fmt.Errorf("%w（%v）", ErrWriterServing, err), "apiErr.c213e3f4b0", args)
 		}
 		return nil, err
 	}

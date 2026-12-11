@@ -817,6 +817,9 @@ func TestTerminalServiceStopSuperRefusesUnknownDataDisk(t *testing.T) {
 	if !errors.Is(err, errs.ErrConflict) && !errors.Is(err, errs.ErrInvalid) || fake.called {
 		t.Fatalf("duplicate name err = %v, storage called = %v", err, fake.called)
 	}
+	if code, args := errs.Code(err); code != "apiErr.f05bd3e804" || args["a1_code"] == "" {
+		t.Fatalf("data disk reduction validation error must embed inner code: code=%q args=%#v", code, args)
+	}
 }
 
 // 勾选了机器从未持有的盘（超管开机后才加入分组）时，按盘符报出并说明怎么做。
@@ -1773,4 +1776,84 @@ func (r successAfterPresenceRepo) List(ctx context.Context) ([]domain.Terminal, 
 		}
 	}
 	return rows, nil
+}
+
+func TestTerminalAndSuperStopCustomErrorsExposeCodes(t *testing.T) {
+	cases := []struct {
+		name     string
+		err      error
+		wantCode string
+		wantKey  string
+		wantVal  string
+	}{
+		{
+			name:     "super conflict",
+			err:      TerminalSuperConflict{ConfigID: "cfg-1", TerminalID: "t-1", MAC: "00:11:22:33:44:55"},
+			wantCode: "termErr.superConflict",
+			wantKey:  "config",
+			wantVal:  "cfg-1",
+		},
+		{
+			name:     "running address change",
+			err:      TerminalRunningAddressChange{Name: "PC01", MAC: "001122334455"},
+			wantCode: "termErr.runningAddressChange",
+			wantKey:  "who",
+			wantVal:  "PC01",
+		},
+		{
+			name:     "running super enable",
+			err:      TerminalRunningSuperChange{MAC: "001122334455", Enable: true},
+			wantCode: "termErr.runningSuperEnable",
+			wantKey:  "who",
+			wantVal:  "001122334455",
+		},
+		{
+			name:     "running super disable",
+			err:      TerminalRunningSuperChange{Name: "PC02", Enable: false},
+			wantCode: "termErr.runningSuperDisable",
+			wantKey:  "who",
+			wantVal:  "PC02",
+		},
+		{
+			name:     "ip outside group",
+			err:      terminalIPOutsideGroup{ip: "192.168.2.5", group: "G1", from: "192.168.1.10", to: "192.168.1.20"},
+			wantCode: "termErr.ipOutsideGroup",
+			wantKey:  "ip",
+			wantVal:  "192.168.2.5",
+		},
+		{
+			name:     "group full",
+			err:      groupFullError{group: "G1", from: "192.168.1.10", to: "192.168.1.20"},
+			wantCode: "termErr.groupFull",
+			wantKey:  "group",
+			wantVal:  "G1",
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			code, args := errs.Code(tc.err)
+			if code != tc.wantCode || args[tc.wantKey] != tc.wantVal {
+				t.Fatalf("code=%q args=%+v", code, args)
+			}
+		})
+	}
+
+	ctx := context.Background()
+	st := newImageTestStore(t)
+	group := seedTerminalGroup(t, ctx, st, 2)
+	term, err := (TerminalService{Store: st}).Create(ctx, TerminalRequest{MAC: "00:11:22:33:44:66", IP: "192.168.1.10", GroupID: group.ID, Name: "super-box", IsSuper: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	svc := TerminalService{
+		Store: st,
+		Storage: &fakeSuperStopStorage{
+			err: storage.SuperHiveUnsafe{Reason: "注册表事务日志回放失败：没有日志"},
+		},
+	}
+	_, err = svc.StopSuper(ctx, term.ID, SuperStopRequest{ReductionName: "@p1"})
+	code, args := errs.Code(err)
+	if code != "apiErr.1e53e75168" || args["a1_code"] != "storageErr.superHive.dirty" || !strings.Contains(args["a1_args"], "errPhrase.hiveReplayFailed") {
+		t.Fatalf("StopSuper unsafe code=%q args=%+v", code, args)
+	}
 }

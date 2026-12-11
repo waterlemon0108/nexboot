@@ -628,26 +628,40 @@ func (c *Client) RemoveSpare(ctx context.Context, name, disk string) error {
 	return c.runZPool(ctx, "remove", name, disk)
 }
 
+// RaidzInfo 是能否扩容，以及不能时的中文说明和翻译键。
+type RaidzInfo struct {
+	OK   bool
+	Note string
+	Code string
+	Args map[string]string
+}
+
 // RaidzExpansion 报告本节点能否给该池的 raidz 组加一块盘，不能时说明缺哪一半：
 // 用户态工具须为 OpenZFS 2.3+（2.2 的 zpool 不认此特性，与内核模块无关），且池的特性开关须开启。
 func (c *Client) RaidzExpansion(ctx context.Context, name string) (bool, string) {
+	info := c.RaidzInfo(ctx, name)
+	return info.OK, info.Note
+}
+
+func (c *Client) RaidzInfo(ctx context.Context, name string) RaidzInfo {
 	out, err := c.runner.Run(ctx, "zpool", "version")
 	if err != nil {
-		return false, "无法读取 ZFS 版本：" + strings.TrimSpace(string(out))
+		version := strings.TrimSpace(string(out))
+		return RaidzInfo{Note: "无法读取 ZFS 版本：" + version, Code: "storage.raidz.version", Args: map[string]string{"version": version}}
 	}
 	major, minor, version := parseZFSVersion(string(out))
 	if major < 2 || (major == 2 && minor < 3) {
-		return false, fmt.Sprintf("本机 ZFS 用户态版本 %s 不支持 raidz 单盘扩容（需 ≥ 2.3）", version)
+		return RaidzInfo{Note: fmt.Sprintf("本机 ZFS 用户态版本 %s 不支持 raidz 单盘扩容（需 ≥ 2.3）", version), Code: "storage.raidz.userland", Args: map[string]string{"version": version}}
 	}
 	out, err = c.runner.Run(ctx, "zpool", "get", "-Hp", "-o", "value", "feature@raidz_expansion", name)
 	state := strings.TrimSpace(string(out))
 	if err != nil || state == "" {
-		return false, "存储池 " + name + " 不识别 raidz_expansion 特性（ZFS 内核模块或用户态版本不成套）"
+		return RaidzInfo{Note: "存储池 " + name + " 不识别 raidz_expansion 特性（ZFS 内核模块或用户态版本不成套）", Code: "storage.raidz.unknown", Args: map[string]string{"pool": name}}
 	}
 	if state != "enabled" && state != "active" {
-		return false, "存储池 " + name + " 未启用 raidz_expansion 特性（zpool upgrade 可开启）"
+		return RaidzInfo{Note: "存储池 " + name + " 未启用 raidz_expansion 特性（zpool upgrade 可开启）", Code: "storage.raidz.disabled", Args: map[string]string{"pool": name}}
 	}
-	return true, ""
+	return RaidzInfo{OK: true}
 }
 
 // parseZFSVersion 把 "zfs-2.2.2-0ubuntu9.4"（zpool version 首行，即用户态版本）解析为主次版本号和展示用字符串。

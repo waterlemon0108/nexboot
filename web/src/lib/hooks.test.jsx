@@ -4,6 +4,7 @@ import userEvent from '@testing-library/user-event';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { api } from './api.js';
 import { useMutation, useResource, onMutation } from './hooks.js';
+import i18n from '../i18n.js';
 
 // 异步写入只返回 task_id，失败原因只记在任务上；这些用例覆盖把原因展示到界面的路径。
 function Screen({ toast, call, reload }) {
@@ -34,6 +35,24 @@ describe('异步任务回执', () => {
     await waitFor(() => expect(toast).toHaveBeenCalledWith(
       '配置已被派生使用，请先删除由该配置派生出的配置：forked', 'err'));
     expect(reload).toHaveBeenCalled();
+  });
+
+  it('英文界面下后台任务失败时按 ErrorCode 弹出英文原因，不弹中文原文', async () => {
+    await i18n.changeLanguage('en');
+    const toast = vi.fn();
+    vi.spyOn(api, 'getTask').mockResolvedValue({
+      Status: 'failed',
+      Error: '请到机型页上传匹配的已签名网卡驱动包后重试：客户机在 WinPE 的驱动安装阶段失败：缺少 INF；日志见任务详情',
+      ErrorCode: 'taskErr.pe.stage.driver',
+      ErrorArgs: { stage: 'driver', detail: 'missing INF' },
+    });
+
+    render(<Screen toast={toast} reload={vi.fn()} call={async () => ({ task_id: 'task-adapt-1' })}/>);
+    await userEvent.click(screen.getByText('合并'));
+    await vi.advanceTimersByTimeAsync(3000);
+    await waitFor(() => expect(toast).toHaveBeenCalledWith(
+      expect.stringMatching(/Upload a matching signed NIC driver pack.*missing INF/i), 'err'));
+    expect(toast).not.toHaveBeenCalledWith(expect.stringMatching(/请到机型页/), 'err');
   });
 
   it('任务成功后刷新列表，而不是让操作者自己再点一次', async () => {

@@ -2,6 +2,7 @@ package ops
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"net/url"
 	"sort"
@@ -44,17 +45,25 @@ type VolumeCategory struct {
 }
 
 type VolumeImage struct {
-	ID        string     `json:"id"`
-	Name      string     `json:"name"`
-	Dataset   string     `json:"dataset"`
-	Purpose   string     `json:"purpose,omitempty"`
-	Used      int64      `json:"used"`
-	Size      int64      `json:"size"`
-	Configs   int        `json:"configs"`
-	Points    int        `json:"points"`
-	Users     []string   `json:"users"`
-	CreatedAt *time.Time `json:"created_at,omitempty"`
-	State     string     `json:"state,omitempty"`
+	ID        string       `json:"id"`
+	Name      string       `json:"name"`
+	Dataset   string       `json:"dataset"`
+	Purpose   string       `json:"purpose,omitempty"`
+	Used      int64        `json:"used"`
+	Size      int64        `json:"size"`
+	Configs   int          `json:"configs"`
+	Points    int          `json:"points"`
+	Users     []string     `json:"users"`
+	UserRefs  []VolumeUser `json:"user_refs,omitempty"`
+	CreatedAt *time.Time   `json:"created_at,omitempty"`
+	State     string       `json:"state,omitempty"`
+}
+
+// VolumeUser 是镜像使用者的翻译键。Name、Mount 是数据；Users 仍保留中文原文。
+type VolumeUser struct {
+	Code  string `json:"code"`
+	Name  string `json:"name"`
+	Mount string `json:"mount,omitempty"`
 }
 
 type VolumeFile struct {
@@ -129,11 +138,21 @@ type VolumeBackup struct {
 	Items        []VolumeBackupItem `json:"items"`
 }
 
+// SyncClause 是复制状态里可以单独翻译的一句。List 是地址，由页面按当前语言的分隔符拼进 names。
+type SyncClause struct {
+	Code string            `json:"code"`
+	Args map[string]string `json:"args,omitempty"`
+	List []string          `json:"list,omitempty"`
+}
+
 // VolumeSync 是这个池的复制状态。Level 为 ok、warn 或 error，正常时页面只显示一行小字。
 type VolumeSync struct {
-	Level   string `json:"level"`
-	Message string `json:"message,omitempty"`
-	Pending int    `json:"pending"`
+	Level        string            `json:"level"`
+	Message      string            `json:"message,omitempty"`
+	MessageCode  string            `json:"message_code,omitempty"`
+	MessageArgs  map[string]string `json:"message_args,omitempty"`
+	MessageParts []SyncClause      `json:"message_parts,omitempty"`
+	Pending      int               `json:"pending"`
 }
 
 type VolumeUnused struct {
@@ -150,6 +169,8 @@ type PoolVolumesResult struct {
 	Role          string             `json:"role"`
 	Reachable     bool               `json:"reachable"`
 	Error         string             `json:"error,omitempty"`
+	ErrorCode     string             `json:"error_code,omitempty"`
+	ErrorArgs     map[string]string  `json:"error_args,omitempty"`
 	Authoritative bool               `json:"authoritative"`
 	Used          int64              `json:"used"`
 	Available     int64              `json:"available"`
@@ -188,13 +209,14 @@ type volumeCatalogue struct {
 	imageOf   map[string]domain.Image
 	points    map[string]int
 	users     map[string][]string
+	userRefs  map[string][]VolumeUser
 	terminals map[string]domain.Terminal
 }
 
 func (s PoolVolumeService) List(ctx context.Context, node, pool string) (PoolVolumesResult, error) {
 	pool = strings.TrimSpace(pool)
 	if pool == "" {
-		return PoolVolumesResult{}, errs.Invalid("要看哪个存储池？")
+		return PoolVolumesResult{}, errs.Tag(errs.Invalid("要看哪个存储池？"), "apiErr.f614c9c1f4", nil)
 	}
 	if node == "" {
 		node = s.NodeID
@@ -217,7 +239,7 @@ func (s PoolVolumeService) List(ctx context.Context, node, pool string) (PoolVol
 		}
 	}
 	if target == nil && node != s.NodeID {
-		return PoolVolumesResult{}, errs.NotFound("节点不存在：" + node)
+		return PoolVolumesResult{}, errs.Tag(errs.NotFound("节点不存在："+node), "apiErr.a255156dcc", map[string]string{"a0": fmt.Sprintf("%s", node)})
 	}
 	writer := s.Writer == nil || s.Writer()
 	res.Authoritative = writer
@@ -226,10 +248,16 @@ func (s PoolVolumeService) List(ctx context.Context, node, pool string) (PoolVol
 	facts, err := s.read(ctx, node, target, pool)
 	if err != nil {
 		who := res.IP
+		whoLocal := false
 		if who == "" {
 			who = "这台服务器"
+			whoLocal = true
 		}
 		res.Error = fmt.Sprintf("%s 没有应答，看不到这个池里有什么（这不代表池里没有卷）：%v", who, err)
+		res.ErrorCode, res.ErrorArgs = volumeReadPhrase(who, err)
+		if whoLocal && res.ErrorArgs != nil {
+			res.ErrorArgs["who_code"] = "imageConfigs.thisServer"
+		}
 		return res, nil
 	}
 	res.Reachable = true
@@ -268,7 +296,7 @@ func (s PoolVolumeService) read(ctx context.Context, node string, target *domain
 		return s.Facts(ctx, pool)
 	}
 	if s.Fetch == nil || target == nil || target.APIURL == "" {
-		return storage.PoolFacts{}, fmt.Errorf("节点地址未知")
+		return storage.PoolFacts{}, errs.Coded(fmt.Errorf("节点地址未知"), "volumes.err.unknownNode", nil)
 	}
 	timeout := s.Timeout
 	if timeout == 0 {
@@ -282,9 +310,30 @@ func (s PoolVolumeService) read(ctx context.Context, node string, target *domain
 	}
 	// 花名册地址可能已指向另一台机器，不能把别人的池当成这台的。
 	if facts.Node != "" && facts.Node != node {
-		return storage.PoolFacts{}, fmt.Errorf("这个地址上现在是另一台机器（%s）", facts.Node)
+		msg := fmt.Sprintf("这个地址上现在是另一台机器（%s）", facts.Node)
+		return storage.PoolFacts{}, errs.Coded(fmt.Errorf("%s", msg), "volumes.err.wrongMachine", map[string]string{"node": facts.Node})
 	}
 	return facts, nil
+}
+
+func volumeReadPhrase(who string, err error) (string, map[string]string) {
+	var coded interface {
+		ErrorCode() string
+		ErrorArgs() map[string]string
+	}
+	if errors.As(err, &coded) {
+		switch coded.ErrorCode() {
+		case "volumes.err.unknownNode":
+			return "volumes.err.noAnswerUnknown", map[string]string{"who": who}
+		case "volumes.err.wrongMachine":
+			args := map[string]string{"who": who}
+			if coded.ErrorArgs() != nil {
+				args["node"] = coded.ErrorArgs()["node"]
+			}
+			return "volumes.err.noAnswerWrong", args
+		}
+	}
+	return "volumes.err.noAnswer", map[string]string{"who": who, "detail": err.Error()}
 }
 
 func (s PoolVolumeService) now() time.Time {
@@ -296,7 +345,7 @@ func (s PoolVolumeService) now() time.Time {
 
 func (s PoolVolumeService) loadCatalogue(ctx context.Context) (volumeCatalogue, error) {
 	c := volumeCatalogue{configs: map[string][]domain.Config{}, imageOf: map[string]domain.Image{}, points: map[string]int{},
-		users: map[string][]string{}, terminals: map[string]domain.Terminal{}}
+		users: map[string][]string{}, userRefs: map[string][]VolumeUser{}, terminals: map[string]domain.Terminal{}}
 	var err error
 	if c.images, err = s.Store.Images().List(ctx); err != nil {
 		return c, err
@@ -348,6 +397,7 @@ func (s PoolVolumeService) loadUsers(ctx context.Context, c *volumeCatalogue, te
 		if g.SystemImageID != "" {
 			groupImages[g.ID][g.SystemImageID] = true
 			c.users[g.SystemImageID] = append(c.users[g.SystemImageID], "分组 "+g.Name)
+			c.userRefs[g.SystemImageID] = append(c.userRefs[g.SystemImageID], VolumeUser{Code: "volumes.user.group", Name: g.Name})
 		}
 	}
 	for _, d := range disks {
@@ -355,6 +405,7 @@ func (s PoolVolumeService) loadUsers(ctx context.Context, c *volumeCatalogue, te
 			groupImages[d.GroupID][d.ImageID] = true
 		}
 		c.users[d.ImageID] = append(c.users[d.ImageID], "分组 "+groupNames[d.GroupID]+" 的 "+d.MountTarget)
+		c.userRefs[d.ImageID] = append(c.userRefs[d.ImageID], VolumeUser{Code: "volumes.user.groupMount", Name: groupNames[d.GroupID], Mount: d.MountTarget})
 	}
 	for _, t := range terminals {
 		if !t.IsSuper {
@@ -362,6 +413,7 @@ func (s PoolVolumeService) loadUsers(ctx context.Context, c *volumeCatalogue, te
 		}
 		for imageID := range groupImages[t.GroupID] {
 			c.users[imageID] = append(c.users[imageID], "超管机 "+terminalLabel(t))
+			c.userRefs[imageID] = append(c.userRefs[imageID], VolumeUser{Code: "volumes.user.super", Name: terminalLabel(t)})
 		}
 	}
 	seen := map[string]bool{}
@@ -381,6 +433,11 @@ func (s PoolVolumeService) loadUsers(ctx context.Context, c *volumeCatalogue, te
 		if key := img.ID + "|" + label; !seen[key] {
 			seen[key] = true
 			c.users[img.ID] = append(c.users[img.ID], label)
+			name := clone.TerminalMAC
+			if known {
+				name = terminalLabel(t)
+			}
+			c.userRefs[img.ID] = append(c.userRefs[img.ID], VolumeUser{Code: "volumes.user.client", Name: name})
 		}
 	}
 	return nil
@@ -503,7 +560,7 @@ func (s PoolVolumeService) buildDataPool(ctx context.Context, res *PoolVolumesRe
 // buildImageRow 把镜像和它的配置算成一行。
 func buildImageRow(img domain.Image, c volumeCatalogue, current, baseline map[string]storage.PoolDatasetFact, claimed map[string]bool) VolumeImage {
 	row := VolumeImage{ID: img.ID, Name: img.Name, Dataset: storage.CatalogueRoot + "/" + img.ID, Purpose: string(img.Purpose),
-		Size: img.Size, Configs: len(c.configs[img.ID]), Points: c.points[img.ID], Users: c.users[img.ID]}
+		Size: img.Size, Configs: len(c.configs[img.ID]), Points: c.points[img.ID], Users: c.users[img.ID], UserRefs: c.userRefs[img.ID]}
 	if row.Users == nil {
 		row.Users = []string{}
 	}
@@ -881,6 +938,7 @@ func (s PoolVolumeService) syncStatus(ctx context.Context, res *PoolVolumesResul
 	}
 	if !writer {
 		sync.Level, sync.Message = "warn", "这台是备机，名称和使用情况可能滞后，请到主机查看"
+		sync.MessageCode = "volumes.sync.standby"
 		return sync
 	}
 	if node == s.NodeID {
@@ -888,10 +946,13 @@ func (s PoolVolumeService) syncStatus(ctx context.Context, res *PoolVolumesResul
 	}
 	if facts.PullError != "" {
 		sync.Level, sync.Message = "error", "复制停滞："+facts.PullError
+		sync.MessageCode = "volumes.sync.stalled"
+		sync.MessageArgs = map[string]string{"detail": facts.PullError}
 		return sync
 	}
 	if baseline == nil {
 		sync.Level, sync.Message = "warn", "读不到主机的池，没法和主机比较"
+		sync.MessageCode = "volumes.sync.noWriterPool"
 		return sync
 	}
 	writerIP := s.NodeID
@@ -904,19 +965,28 @@ func (s PoolVolumeService) syncStatus(ctx context.Context, res *PoolVolumesResul
 	latest := latestMarkerOf(datasetsByName(writerFacts)[storage.CatalogueRoot], storage.ReplicationSnapshotPrefix)
 	if CaughtUpTo(mine, latest) {
 		sync.Message = "已跟上主机 " + writerIP
+		sync.MessageCode = "volumes.sync.caughtUpHost"
+		sync.MessageArgs = map[string]string{"ip": writerIP}
 		return sync
 	}
 	gotSeq, gotOK := markerSeq(mine)
 	wantSeq, wantOK := markerSeq(latest)
 	if gotOK && wantOK && time.Duration(wantSeq-gotSeq) <= replicationAliveWindow {
 		sync.Message = "正在跟上主机 " + writerIP
+		sync.MessageCode = "volumes.sync.catchingUp"
+		sync.MessageArgs = map[string]string{"ip": writerIP}
 		return sync
 	}
 	sync.Level = "warn"
 	if gotOK && wantOK {
-		sync.Message = fmt.Sprintf("落后主机 %s 约 %d 分钟", writerIP, int(time.Duration(wantSeq-gotSeq).Minutes()))
+		minutes := int(time.Duration(wantSeq - gotSeq).Minutes())
+		sync.Message = fmt.Sprintf("落后主机 %s 约 %d 分钟", writerIP, minutes)
+		sync.MessageCode = "volumes.sync.behindHost"
+		sync.MessageArgs = map[string]string{"ip": writerIP, "n": strconv.Itoa(minutes)}
 	} else {
 		sync.Message = "还没有跟上主机 " + writerIP
+		sync.MessageCode = "volumes.sync.notCaughtUp"
+		sync.MessageArgs = map[string]string{"ip": writerIP}
 	}
 	return sync
 }
@@ -941,15 +1011,25 @@ func (s PoolVolumeService) writerSync(ctx context.Context, sync VolumeSync, fact
 	rows, err := s.Store.ReplicationStates().List(ctx)
 	if err != nil {
 		sync.Level, sync.Message = "warn", "读不到复制状态"
+		sync.MessageCode = "volumes.sync.unreadable"
 		return sync
 	}
 	latest := latestMarkerOf(datasetsByName(facts)[storage.CatalogueRoot], storage.ReplicationSnapshotPrefix)
-	var parts []string
+	var texts []string
+	var clauses []SyncClause
+	add := func(text, code string, list []string) {
+		texts = append(texts, text)
+		clause := SyncClause{Code: code}
+		if len(list) > 0 {
+			clause.List = list
+		}
+		clauses = append(clauses, clause)
+	}
 	lagging := LaggingPullers(rows, latest, now, replicationAliveWindow, s.SelfURL)
 	if len(lagging) == 1 && lagging[0] == "" {
 		lagging = nil
 		if len(dark) < others {
-			parts = append(parts, "备机还没有开始跟随")
+			add("备机还没有开始跟随", "volumes.sync.notStarted", nil)
 		}
 	}
 	var behind []string
@@ -961,16 +1041,18 @@ func (s PoolVolumeService) writerSync(ctx context.Context, sync VolumeSync, fact
 		behind = append(behind, host)
 	}
 	if len(behind) > 0 {
-		parts = append(parts, strings.Join(behind, "、")+" 还没跟上")
+		add(strings.Join(behind, "、")+" 还没跟上", "volumes.sync.behind", behind)
 	}
 	if len(dark) > 0 {
-		parts = append(parts, strings.Join(dark, "、")+" 没有应答")
+		add(strings.Join(dark, "、")+" 没有应答", "volumes.sync.noAnswer", dark)
 	}
-	if len(parts) == 0 {
+	if len(texts) == 0 {
 		sync.Message = "备机都已跟上"
+		sync.MessageCode = "volumes.sync.caughtUp"
 		return sync
 	}
-	sync.Level, sync.Message = "warn", strings.Join(parts, "；")
+	sync.Level, sync.Message = "warn", strings.Join(texts, "；")
+	sync.MessageParts = clauses
 	return sync
 }
 

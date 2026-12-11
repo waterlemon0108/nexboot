@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/go-chi/chi/v5"
+	"github.com/tianwei/diskless/internal/control/errs"
 )
 
 // exportTicketTTL 是下载票据的有效期：够页面把 URL 交给浏览器打开，又短到泄露的 URL（代理日志、历史记录）
@@ -133,7 +134,7 @@ func exportDownloadHandler(service ImageImportService, tickets *exportTickets, l
 	return func(w http.ResponseWriter, r *http.Request) {
 		ticket, ok := tickets.Consume(r.URL.Query().Get("token"))
 		if !ok {
-			http.Error(w, "下载链接无效或已过期，请回到镜像页重新发起下载", http.StatusUnauthorized)
+			writeError(w, errs.Tag(errs.Unauthorized("下载链接无效或已过期，请回到镜像页重新发起下载"), "apiErr.3ae47fd356", nil))
 			return
 		}
 		name, err := "", error(nil)

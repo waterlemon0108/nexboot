@@ -832,7 +832,7 @@ errors: No known data errors
 	if err != nil {
 		t.Fatal(err)
 	}
-	if status.Layout != domain.PoolLayoutRaidz1 || status.RaidzExpandable || !strings.Contains(status.RaidzExpandNote, "2.2.2") {
+	if status.Layout != domain.PoolLayoutRaidz1 || status.RaidzExpandable || !strings.Contains(status.RaidzExpandNote, "2.2.2") || status.RaidzExpandCode != "storage.raidz.userland" {
 		t.Fatalf("status = %#v", status)
 	}
 	if !reflect.DeepEqual(runner.args()[3], []string{"version"}) {

@@ -28,8 +28,10 @@ type SystemSettingsRequest struct {
 
 type SystemSettingsView struct {
 	// ImportDir 是本节点实际使用的导入目录（存储池上），只读；没有存储池时为空，原因见 ImportDirError。
-	ImportDir      string `json:"import_dir"`
-	ImportDirError string `json:"import_dir_error,omitempty"`
+	ImportDir          string            `json:"import_dir"`
+	ImportDirError     string            `json:"import_dir_error,omitempty"`
+	ImportDirErrorCode string            `json:"import_dir_error_code,omitempty"`
+	ImportDirErrorArgs map[string]string `json:"import_dir_error_args,omitempty"`
 	// LegacyImportDirs 是旧版本留下、仍存在的导入目录，里面的文件可移入新目录。
 	LegacyImportDirs []string `json:"legacy_import_dirs,omitempty"`
 	// Warning 说明提交里被忽略的部分（如旧控制台提交的 import_dir）。
@@ -61,6 +63,7 @@ func (s SystemSettingsService) Get(ctx context.Context) (SystemSettingsView, err
 	}
 	if dir, err := s.ImportDir(ctx); err != nil {
 		view.ImportDirError = err.Error()
+		view.ImportDirErrorCode, view.ImportDirErrorArgs = errs.Code(err)
 	} else {
 		view.ImportDir = dir
 	}
@@ -103,14 +106,14 @@ func (s SystemSettingsService) Save(ctx context.Context, req SystemSettingsReque
 // 退回会让上传悄悄落到另一块小得多的盘上，界面显示的又是别的路径。
 func (s SystemSettingsService) ImportDir(ctx context.Context) (string, error) {
 	if s.ImportsDir == nil {
-		return "", errs.Invalid(noPoolForImports)
+		return "", errs.Tag(errs.Invalid(noPoolForImports), "installErr.needPool", nil)
 	}
 	dir, err := s.ImportsDir(ctx)
 	if err != nil {
-		return "", errs.Invalid(fmt.Sprintf("%s（%v）", noPoolForImports, err))
+		return "", errs.Tag(errs.Invalid(fmt.Sprintf("%s（%v）", noPoolForImports, err)), "apiErr.25b8af45d8", map[string]string{"a0": fmt.Sprintf("%v", err)})
 	}
 	if strings.TrimSpace(dir) == "" {
-		return "", errs.Invalid(noPoolForImports)
+		return "", errs.Tag(errs.Invalid(noPoolForImports), "installErr.needPool", nil)
 	}
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		return "", err
@@ -149,18 +152,18 @@ func (s SystemSettingsService) legacyDirs(stored, current string) []string {
 func normalizeImportDir(raw string) (string, error) {
 	raw = strings.TrimSpace(raw)
 	if raw == "" {
-		return "", errs.Invalid("镜像目录不能为空")
+		return "", errs.Tag(errs.Invalid("镜像目录不能为空"), "apiErr.40363bb360", nil)
 	}
 	dir := filepath.Clean(raw)
 	if !filepath.IsAbs(dir) {
-		return "", errs.Invalid("镜像目录必须是绝对路径")
+		return "", errs.Tag(errs.Invalid("镜像目录必须是绝对路径"), "apiErr.94e9668a36", nil)
 	}
 	if dir == string(filepath.Separator) {
-		return "", errs.Invalid("镜像目录不能是根目录")
+		return "", errs.Tag(errs.Invalid("镜像目录不能是根目录"), "apiErr.3b45a72bfd", nil)
 	}
 	for _, blocked := range []string{"/dev", "/proc", "/run", "/sys"} {
 		if dir == blocked || strings.HasPrefix(dir, blocked+"/") {
-			return "", errs.Invalid("镜像目录不能位于 " + blocked)
+			return "", errs.Tag(errs.Invalid("镜像目录不能位于 "+blocked), "apiErr.c6fd57a745", map[string]string{"a0": fmt.Sprintf("%s", blocked)})
 		}
 	}
 	return dir, nil
@@ -188,7 +191,7 @@ func (s SystemSettingsService) ReplicationRate(ctx context.Context, defaultMBPS 
 // SaveReplicationRate 保存限速（0 表示不限），共享行里的其它设置保持不变。
 func (s SystemSettingsService) SaveReplicationRate(ctx context.Context, mbps int) error {
 	if mbps < 0 {
-		return errs.Invalid("同步限速必须 ≥ 0（0 表示不限速）")
+		return errs.Tag(errs.Invalid("同步限速必须 ≥ 0（0 表示不限速）"), "apiErr.3eac660c62", nil)
 	}
 	settings, err := s.Store.SystemSettings().Get(ctx, domain.SystemSettingsDefaultID)
 	if err != nil && !errs.IsNotFound(err) {

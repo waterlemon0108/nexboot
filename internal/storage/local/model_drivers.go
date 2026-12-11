@@ -3,11 +3,13 @@ package local
 import (
 	"context"
 	"fmt"
-	"github.com/tianwei/diskless/internal/driverinf"
 	"io/fs"
 	"os"
 	"path/filepath"
 	"strings"
+
+	"github.com/tianwei/diskless/internal/control/errs"
+	"github.com/tianwei/diskless/internal/driverinf"
 )
 
 func (a *Agent) prepareModelVolume(ctx context.Context, dataset, hwid, dest string) error {
@@ -66,7 +68,7 @@ func (a *Agent) prepareModelVolume(ctx context.Context, dataset, hwid, dest stri
 				return os.MkdirAll(target, 0755)
 			}
 			if d.Type()&os.ModeSymlink != 0 {
-				return fmt.Errorf("驱动目录包含链接：%s", rel)
+				return errs.Tag(fmt.Errorf("驱动目录包含链接：%s", rel), "apiErr.f0a415266c", map[string]string{"a0": fmt.Sprintf("%s", rel)})
 			}
 			data, err := os.ReadFile(p)
 			if err != nil {

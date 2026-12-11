@@ -31,9 +31,11 @@ func TestPlannedSwitchSeparatesWrongNodeFromNotSynced(t *testing.T) {
 		t.Fatalf("「指错了机器」应当用独立状态码（421），得到 %d", rec.Code)
 	}
 	var body map[string]string
-	_ = json.Unmarshal(rec.Body.Bytes(), &body)
-	if body["error"] == "" {
-		t.Fatalf("理由要带出来：%s", rec.Body.String())
+	if err := json.Unmarshal(rec.Body.Bytes(), &body); err != nil {
+		t.Fatalf("planned-switch 响应必须保持平铺字符串映射兼容：%v (%s)", err, rec.Body.String())
+	}
+	if body["error"] == "" || body["code"] == "" {
+		t.Fatalf("理由和翻译码都要带出来：%s", rec.Body.String())
 	}
 
 	notSynced := newRouter(Services{Server: &recordingServerService{}, HA: fakeHA{err: errNotSynced}})

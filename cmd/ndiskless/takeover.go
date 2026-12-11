@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"time"
 
+	"github.com/tianwei/diskless/internal/control/errs"
 	"github.com/tianwei/diskless/internal/control/ops"
 )
 
@@ -20,13 +21,18 @@ func catchUpTo(ctx context.Context, target string, pull func(context.Context) er
 		}
 		select {
 		case <-ctx.Done():
+			args := map[string]string{"a0": target, "a1": now}
 			if now == "" {
 				now = "无"
+				args["a1"] = "无"
+				args["a1_code"] = "errPhrase.none"
 			}
 			if err != nil {
-				return fmt.Errorf("期限内没有追平到 %s（本机停在 %s）：%w", target, now, err)
+				errs.EmbedArg(args, "a2", err)
+				return errs.Tag(fmt.Errorf("期限内没有追平到 %s（本机停在 %s）：%w", target, now, err), "apiErr.dfd7065d11", args)
 			}
-			return fmt.Errorf("期限内没有追平到 %s（本机停在 %s）", target, now)
+			return errs.Tag(fmt.Errorf("期限内没有追平到 %s（本机停在 %s）", target, now), "apiErr.de36c8891a", args)
+
 		case <-time.After(pause):
 		}
 	}

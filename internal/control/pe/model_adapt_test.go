@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"github.com/tianwei/diskless/internal/control/errs"
 	"github.com/tianwei/diskless/internal/domain"
 	"github.com/tianwei/diskless/internal/storage"
 	"github.com/tianwei/diskless/internal/store"
@@ -86,7 +87,10 @@ func TestModelAdaptCompletionWriteFailureRemainsResumable(t *testing.T) {
 	}
 }
 
-type modelDiskFake struct{ created, cleaned, saved bool }
+type modelDiskFake struct {
+	created, cleaned, saved bool
+	saveErr                 error
+}
 
 func (f *modelDiskFake) ActiveClientMACs(context.Context) ([]string, error) { return nil, nil }
 func (f *modelDiskFake) CreateModelAdaptation(context.Context, storage.ModelAdaptReq) (storage.LUNInfo, error) {
@@ -98,6 +102,9 @@ func (f *modelDiskFake) CleanupModelAdaptation(context.Context, string) error {
 	return nil
 }
 func (f *modelDiskFake) SaveModelAdaptation(_ context.Context, req storage.SuperStopReq) (domain.Reduction, error) {
+	if f.saveErr != nil {
+		return domain.Reduction{}, f.saveErr
+	}
 	// The native ZFS save removes one display prefix before creating a snapshot.
 	if strings.Contains(strings.TrimPrefix(req.ReductionName, "@"), "@") {
 		return domain.Reduction{}, fmt.Errorf("multiple '@' delimiters in snapshot name %q", req.ReductionName)
@@ -153,8 +160,8 @@ func TestModelAdaptationCreatesTemplateAndCurrentPointAfterPECompletion(t *testi
 	if !disk.saved || task.Status != domain.TaskStatusSuccess {
 		t.Fatalf("completion %+v", task)
 	}
-	if task.Message != "机型适配成功，已设为当前还原点" {
-		t.Fatalf("completed task must show the final outcome, got %q", task.Message)
+	if task.Message != "机型适配成功，已设为当前还原点" || task.MessageCode != "taskMsg.adapt.done" {
+		t.Fatalf("completed task must show the final outcome and code, got msg=%q code=%q", task.Message, task.MessageCode)
 	}
 	identity, err := st.TerminalIdentities().Get(ctx, terminal.ID)
 	if err != nil || identity.LayerServerID != "old-node" || identity.LayerReductionRef != "" {
@@ -171,13 +178,22 @@ func TestModelAdaptationCreatesTemplateAndCurrentPointAfterPECompletion(t *testi
 		}
 		task.Status = domain.TaskStatusFailed
 		task.Error = "multiple '@' delimiters in snapshot name"
+		task.ErrorCode = "apiErr.stale"
+		task.ErrorArgs = map[string]string{"a0": "stale"}
 		if err := st.Tasks().Update(ctx, task); err != nil {
 			t.Fatal(err)
 		}
 		disk.saved = false
+		disk.saveErr = errs.Tag(fmt.Errorf("配置不存在"), "apiErr.missing.config", nil)
 		model.ResumeFinalizing(ctx)
 		task, _ := st.Tasks().Get(ctx, res.TaskID)
-		if !disk.saved || task.Status != domain.TaskStatusSuccess {
+		if task.Status != domain.TaskStatusFailed || task.ErrorCode != "apiErr.51e76af616" || task.ErrorArgs["a0_code"] != "apiErr.missing.config" {
+			t.Fatalf("resume failure must embed inner error code: %+v", task)
+		}
+		disk.saveErr = nil
+		model.ResumeFinalizing(ctx)
+		task, _ = st.Tasks().Get(ctx, res.TaskID)
+		if !disk.saved || task.Status != domain.TaskStatusSuccess || task.ErrorCode != "" {
 			t.Fatalf("recovery %+v", task)
 		}
 	})
