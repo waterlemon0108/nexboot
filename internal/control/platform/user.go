@@ -12,11 +12,11 @@ import (
 )
 
 var (
-	ErrUserNameRequired     = errs.Invalid("用户名必填")
-	ErrUserPasswordRequired = errs.Invalid("密码必填")
-	ErrUserExists           = errs.Conflict("用户已存在")
-	ErrUserLastAdmin        = errs.Conflict("不能删除最后一个管理员")
-	ErrUserOldPassword      = errs.Invalid("旧密码不正确")
+	ErrUserNameRequired     = errs.Tag(errs.Invalid("用户名必填"), "apiErr.cefea9da15", nil)
+	ErrUserPasswordRequired = errs.Tag(errs.Invalid("密码必填"), "apiErr.2e2a7bd880", nil)
+	ErrUserExists           = errs.Tag(errs.Conflict("用户已存在"), "apiErr.78766e1afd", nil)
+	ErrUserLastAdmin        = errs.Tag(errs.Conflict("不能删除最后一个管理员"), "apiErr.f3ab222e58", nil)
+	ErrUserOldPassword      = errs.Tag(errs.Invalid("旧密码不正确"), "apiErr.0767f3889e", nil)
 )
 
 type UserService struct {

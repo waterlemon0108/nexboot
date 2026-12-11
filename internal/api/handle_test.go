@@ -80,7 +80,7 @@ func TestNotFoundOptionKeepsChineseMessage(t *testing.T) {
 	w := call(t, http.MethodGet, "/x/nope", "", func(r chi.Router) {
 		r.Get("/x/{id}", handleID(func(context.Context, string) (struct{}, error) {
 			return struct{}{}, errors.New(`groups "nope": not found`)
-		}, notFound("分组不存在")))
+		}, notFound("apiErr.missing.group", "分组不存在")))
 	})
 	// 裸错误：选项不能生效，统一出口给 500。
 	if w.Code != http.StatusInternalServerError {
@@ -90,7 +90,7 @@ func TestNotFoundOptionKeepsChineseMessage(t *testing.T) {
 	w = call(t, http.MethodGet, "/x/nope", "", func(r chi.Router) {
 		r.Get("/x/{id}", handleID(func(context.Context, string) (struct{}, error) {
 			return struct{}{}, errs.ErrNotFound
-		}, notFound("分组不存在")))
+		}, notFound("apiErr.missing.group", "分组不存在")))
 	})
 	if w.Code != http.StatusNotFound || !strings.Contains(w.Body.String(), "分组不存在") {
 		t.Fatalf("status = %d body = %q", w.Code, w.Body.String())

@@ -8,6 +8,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/tianwei/diskless/internal/control/errs"
 	"github.com/tianwei/diskless/internal/control/ops"
 	"github.com/tianwei/diskless/internal/control/place"
 	"github.com/tianwei/diskless/internal/store"
@@ -15,12 +16,14 @@ import (
 
 // ClusterBackupView 是一个节点的备份情况。
 type ClusterBackupView struct {
-	NodeID    string `json:"node_id"`
-	IP        string `json:"ip"`
-	Role      string `json:"role"`
-	Online    bool   `json:"online"`
-	Reachable bool   `json:"reachable"`
-	Error     string `json:"error,omitempty"`
+	NodeID    string            `json:"node_id"`
+	IP        string            `json:"ip"`
+	Role      string            `json:"role"`
+	Online    bool              `json:"online"`
+	Reachable bool              `json:"reachable"`
+	Error     string            `json:"error,omitempty"`
+	ErrorCode string            `json:"error_code,omitempty"`
+	ErrorArgs map[string]string `json:"error_args,omitempty"`
 	ops.NodeBackupStatus
 }
 
@@ -65,6 +68,7 @@ func (c ClusterBackups) List(ctx context.Context) (ClusterBackupsResult, error) 
 				view.NodeBackupStatus, view.Reachable = st, true
 			} else {
 				view.Error = err.Error()
+				view.ErrorCode, view.ErrorArgs = errs.Code(err)
 			}
 			out[i] = view
 			continue
@@ -73,6 +77,7 @@ func (c ClusterBackups) List(ctx context.Context) (ClusterBackupsResult, error) 
 		if srv.APIURL == "" || !view.Online {
 			if !view.Online {
 				out[i].Error = "节点失联"
+				out[i].ErrorCode = "cluster.nodeOffline"
 			}
 			continue
 		}
@@ -84,6 +89,7 @@ func (c ClusterBackups) List(ctx context.Context) (ClusterBackupsResult, error) 
 			st, err := fetchNodeBackup(nctx, apiURL, c.Token)
 			if err != nil {
 				out[idx].Error = err.Error()
+				out[idx].ErrorCode, out[idx].ErrorArgs = errs.Code(err)
 				return
 			}
 			out[idx].NodeBackupStatus, out[idx].Reachable = st, true

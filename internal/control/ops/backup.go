@@ -19,9 +19,9 @@ import (
 )
 
 var (
-	ErrBackupPoolRequired    = errs.Invalid("必须选择备份池")
-	ErrBackupScheduleInvalid = errs.Invalid("备份计划无效")
-	ErrBackupRunning         = errs.Conflict("备份正在进行中")
+	ErrBackupPoolRequired    = errs.Tag(errs.Invalid("必须选择备份池"), "apiErr.8f2b4654c4", nil)
+	ErrBackupScheduleInvalid = errs.Tag(errs.Invalid("备份计划无效"), "apiErr.0b0517b4ce", nil)
+	ErrBackupRunning         = errs.Tag(errs.Conflict("备份正在进行中"), "apiErr.bbe9f9dc98", nil)
 )
 
 type BackupService struct {
@@ -85,10 +85,10 @@ func (s BackupService) SaveConfig(ctx context.Context, req BackupConfigRequest) 
 	}
 	sched, err := ParseBackupSchedule(req.Schedule)
 	if err != nil {
-		return domain.BackupConfig{}, errs.Invalid(err.Error())
+		return domain.BackupConfig{}, errs.AsInvalid(err)
 	}
 	if req.Enabled && sched.Empty {
-		return domain.BackupConfig{}, errs.Invalid("开启定时备份要先选好什么时候跑")
+		return domain.BackupConfig{}, errs.Tag(errs.Invalid("开启定时备份要先选好什么时候跑"), "apiErr.a4d0a44370", nil)
 	}
 	cfg.ID = domain.BackupConfigDefaultID
 	cfg.Enabled = req.Enabled
@@ -234,14 +234,15 @@ func (s BackupService) executeBackup(ctx context.Context, task domain.Task) {
 	}
 	switch {
 	case !shipped && kind == drainBusy:
-		task.Result = "已打还原标记；本机正在送上一份副本，送完后由后台循环接着送这一轮"
+		task.Note("taskMsg.backup.busy", "已打还原标记；本机正在送上一份副本，送完后由后台循环接着送这一轮", nil)
 	case shipped:
 		// 带上这一轮的性质：反复走全量说明增量链在断，那是要查的信号。
-		task.Result = "本机副本已更新（" + kind + "）；其余节点会在收到复制后各自更新"
+		task.Note("taskMsg.backup.shipped", "本机副本已更新（"+kind+"）；其余节点会在收到复制后各自更新", map[string]string{"kind": kind})
 	default:
 		// 没有备份池不算失败：标记已打，副本由有备份池的节点保存。
-		task.Result = "已打还原标记；本机没有备份池，副本由有备份池的节点保存"
+		task.Note("taskMsg.backup.noPool", "已打还原标记；本机没有备份池，副本由有备份池的节点保存", nil)
 	}
+	task.Result = task.Message
 	_ = s.runner().Finish(ctx, s.Store, task, task.Result)
 }
 

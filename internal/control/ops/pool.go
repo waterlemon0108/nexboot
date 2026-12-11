@@ -21,10 +21,10 @@ import (
 )
 
 var (
-	ErrPoolNameRequired = errs.Invalid("存储池名称必填")
-	ErrPoolDiskRequired = errs.Invalid("必须选择磁盘")
-	ErrPoolExists       = errs.Conflict("存储池已存在")
-	ErrPoolInUse        = errs.Conflict("存储池正在使用中")
+	ErrPoolNameRequired = errs.Tag(errs.Invalid("存储池名称必填"), "apiErr.5d82f05390", nil)
+	ErrPoolDiskRequired = errs.Tag(errs.Invalid("必须选择磁盘"), "apiErr.3f15930b90", nil)
+	ErrPoolExists       = errs.Tag(errs.Conflict("存储池已存在"), "apiErr.98bd06e187", nil)
+	ErrPoolInUse        = errs.Tag(errs.Conflict("存储池正在使用中"), "apiErr.62bfc3a525", nil)
 )
 
 type PoolService struct {
@@ -74,13 +74,15 @@ type PoolItem struct {
 	// Groups 是实时读取的 vdev 树；池读不到时为 nil。
 	Groups []PoolGroupItem `json:"Groups"`
 	// RaidzExpandable 表示本机能否给 raidz 组单盘扩容；不能时 RaidzExpandNote 写明原因。
-	RaidzExpandable bool   `json:"RaidzExpandable"`
-	RaidzExpandNote string `json:"RaidzExpandNote"`
-	Capacity        int64  `json:"Capacity"`
-	Used            int64  `json:"Used"`
-	Health          string `json:"Health"`
-	Operation       string `json:"Operation"`
-	Progress        string `json:"Progress"`
+	RaidzExpandable bool              `json:"RaidzExpandable"`
+	RaidzExpandNote string            `json:"RaidzExpandNote"`
+	RaidzExpandCode string            `json:"RaidzExpandCode,omitempty"`
+	RaidzExpandArgs map[string]string `json:"RaidzExpandArgs,omitempty"`
+	Capacity        int64             `json:"Capacity"`
+	Used            int64             `json:"Used"`
+	Health          string            `json:"Health"`
+	Operation       string            `json:"Operation"`
+	Progress        string            `json:"Progress"`
 	// Role 是 "data"（镜像、配置、克隆所在）、"backup"（本机备份目标）或空（未分配）。
 	// 只推导不存储：数据池看节点配置的池名，备份池看本机实际情况。
 	Role string `json:"Role"`
@@ -289,32 +291,32 @@ func (s PoolService) Create(ctx context.Context, req PoolRequest) (PoolOperation
 // "name is reserved"）、c 加数字开头（Solaris 设备名）、非字母开头、[A-Za-z0-9_.:-] 以外的字符。
 func validatePoolName(name string) error {
 	if strings.ContainsAny(name, " \t") {
-		return errs.Invalid("存储池名称不能含空格")
+		return errs.Tag(errs.Invalid("存储池名称不能含空格"), "apiErr.54f5d876a8", nil)
 	}
 	first := name[0]
 	if !((first >= 'a' && first <= 'z') || (first >= 'A' && first <= 'Z')) {
-		return errs.Invalid("存储池名称要以字母开头，例如 tank、data-pool")
+		return errs.Tag(errs.Invalid("存储池名称要以字母开头，例如 tank、data-pool"), "apiErr.4f72b85c10", nil)
 	}
 	for _, r := range name {
 		if (r >= 'a' && r <= 'z') || (r >= 'A' && r <= 'Z') || (r >= '0' && r <= '9') || r == '_' || r == '-' || r == '.' || r == ':' {
 			continue
 		}
-		return errs.Invalid(fmt.Sprintf("存储池名称只能包含字母、数字和 _ - . :，不能有「%c」", r))
+		return errs.Tag(errs.Invalid(fmt.Sprintf("存储池名称只能包含字母、数字和 _ - . :，不能有「%c」", r)), "apiErr.3acbc23250", map[string]string{"a0": fmt.Sprintf("%c", r)})
 	}
 	lower := strings.ToLower(name)
 	for _, reserved := range []string{"mirror", "raidz", "draid", "spare"} {
 		if strings.HasPrefix(lower, reserved) {
-			return errs.Invalid(fmt.Sprintf("%s 是 ZFS 保留名（mirror / raidz / draid / spare 开头及 log 都不能作池名），请换一个，例如 tank、data", name))
+			return errs.Tag(errs.Invalid(fmt.Sprintf("%s 是 ZFS 保留名（mirror / raidz / draid / spare 开头及 log 都不能作池名），请换一个，例如 tank、data", name)), "apiErr.70a2ef6bda", map[string]string{"a0": fmt.Sprintf("%s", name)})
 		}
 	}
 	if lower == "log" {
-		return errs.Invalid("log 是 ZFS 保留名（mirror / raidz / draid / spare 开头及 log 都不能作池名），请换一个")
+		return errs.Tag(errs.Invalid("log 是 ZFS 保留名（mirror / raidz / draid / spare 开头及 log 都不能作池名），请换一个"), "apiErr.ad3eac47f4", nil)
 	}
 	if len(name) >= 2 && lower[0] == 'c' && lower[1] >= '0' && lower[1] <= '9' {
-		return errs.Invalid(fmt.Sprintf("%s 不能作池名：ZFS 不允许 c 加数字开头的名字（会被当成设备名）", name))
+		return errs.Tag(errs.Invalid(fmt.Sprintf("%s 不能作池名：ZFS 不允许 c 加数字开头的名字（会被当成设备名）", name)), "apiErr.25fae63926", map[string]string{"a0": fmt.Sprintf("%s", name)})
 	}
 	if len(name) > 255 {
-		return errs.Invalid("存储池名称过长")
+		return errs.Tag(errs.Invalid("存储池名称过长"), "apiErr.2009ba3153", nil)
 	}
 	return nil
 }
@@ -327,7 +329,7 @@ func poolSpecFor(layout string, groupWidth int, disks []string) (storage.PoolSpe
 		l = domain.PoolLayoutStripe
 	}
 	if !l.Valid() {
-		return storage.PoolSpec{}, errs.Invalid("不支持的存储池布局 " + layout + "，可选：stripe、mirror、raidz1、raidz2、raidz3")
+		return storage.PoolSpec{}, errs.Tag(errs.Invalid("不支持的存储池布局 "+layout+"，可选：stripe、mirror、raidz1、raidz2、raidz3"), "apiErr.e158dd7887", map[string]string{"a0": fmt.Sprintf("%s", layout)})
 	}
 	switch l {
 	case domain.PoolLayoutStripe:
@@ -338,17 +340,17 @@ func poolSpecFor(layout string, groupWidth int, disks []string) (storage.PoolSpe
 			width = 2
 		}
 		if width != 2 && width != 3 {
-			return storage.PoolSpec{}, errs.Invalid(fmt.Sprintf("镜像只支持 2 路或 3 路，不支持 %d 路", width))
+			return storage.PoolSpec{}, errs.Tag(errs.Invalid(fmt.Sprintf("镜像只支持 2 路或 3 路，不支持 %d 路", width)), "apiErr.4fa2f2a2d5", map[string]string{"a0": fmt.Sprintf("%d", width)})
 		}
 		if len(disks) < width || len(disks)%width != 0 {
 			missing := width - len(disks)%width
-			return storage.PoolSpec{}, errs.Invalid(fmt.Sprintf("镜像池按 %d 块一组，请再选 %d 块（已选 %d 块）", width, missing, len(disks)))
+			return storage.PoolSpec{}, errs.Tag(errs.Invalid(fmt.Sprintf("镜像池按 %d 块一组，请再选 %d 块（已选 %d 块）", width, missing, len(disks))), "apiErr.256678eb97", map[string]string{"a0": fmt.Sprintf("%d", width), "a1": fmt.Sprintf("%d", missing), "a2": fmt.Sprintf("%d", len(disks))})
 		}
 		return storage.PoolSpec{Layout: l, GroupWidth: width, Disks: disks}, nil
 	default: // raidz1/2/3：所有盘组成一组
 		minDisks := l.RaidzParity() + 2
 		if len(disks) < minDisks {
-			return storage.PoolSpec{}, errs.Invalid(fmt.Sprintf("%s 至少 %d 块盘，请再选 %d 块（已选 %d 块）", l, minDisks, minDisks-len(disks), len(disks)))
+			return storage.PoolSpec{}, errs.Tag(errs.Invalid(fmt.Sprintf("%s 至少 %d 块盘，请再选 %d 块（已选 %d 块）", l, minDisks, minDisks-len(disks), len(disks))), "apiErr.eb4a73f407", map[string]string{"a0": fmt.Sprintf("%s", l), "a1": fmt.Sprintf("%d", minDisks), "a2": fmt.Sprintf("%d", minDisks-len(disks)), "a3": fmt.Sprintf("%d", len(disks))})
 		}
 		return storage.PoolSpec{Layout: l, GroupWidth: len(disks), Disks: disks}, nil
 	}
@@ -385,22 +387,22 @@ func (s PoolService) resolveCreateRole(ctx context.Context, name, role string) (
 		}
 	}
 	if hasData != "" && hasBackup != "" {
-		return "", errs.Invalid(fmt.Sprintf("每台最多一个数据池和一个备份池，这台已有数据池 %s、备份池 %s，不能再创建 %s。如需更多容量，请给数据池添加磁盘", hasData, hasBackup, name))
+		return "", errs.Tag(errs.Invalid(fmt.Sprintf("每台最多一个数据池和一个备份池，这台已有数据池 %s、备份池 %s，不能再创建 %s。如需更多容量，请给数据池添加磁盘", hasData, hasBackup, name)), "apiErr.5bcf38b38a", map[string]string{"a0": fmt.Sprintf("%s", hasData), "a1": fmt.Sprintf("%s", hasBackup), "a2": fmt.Sprintf("%s", name)})
 	}
 	switch role {
 	case PoolRoleData:
 		if hasData != "" {
-			return "", errs.Conflict(fmt.Sprintf("这台已有数据池 %s，只能再建备份池", hasData))
+			return "", errs.Tag(errs.Conflict(fmt.Sprintf("这台已有数据池 %s，只能再建备份池", hasData)), "apiErr.1443d208d9", map[string]string{"a0": fmt.Sprintf("%s", hasData)})
 		}
 	case PoolRoleBackup:
 		if hasBackup != "" {
-			return "", errs.Conflict(fmt.Sprintf("这台已有备份池 %s，只能再建数据池", hasBackup))
+			return "", errs.Tag(errs.Conflict(fmt.Sprintf("这台已有备份池 %s，只能再建数据池", hasBackup)), "apiErr.50fe7e1574", map[string]string{"a0": fmt.Sprintf("%s", hasBackup)})
 		}
 		if name == dataPool {
-			return "", errs.Invalid(fmt.Sprintf("%s 是这台数据池的名字，备份池请换一个名字", name))
+			return "", errs.Tag(errs.Invalid(fmt.Sprintf("%s 是这台数据池的名字，备份池请换一个名字", name)), "apiErr.c15667bb46", map[string]string{"a0": fmt.Sprintf("%s", name)})
 		}
 	default:
-		return "", errs.Invalid("请选择存储池类型：数据池或备份池")
+		return "", errs.Tag(errs.Invalid("请选择存储池类型：数据池或备份池"), "apiErr.fbe84ea7d5", nil)
 	}
 	return role, nil
 }
@@ -510,10 +512,14 @@ func (s PoolService) MirrorUpgrade(ctx context.Context, id string, req MirrorUpg
 			t := task
 			t.Status = domain.TaskStatusRunning
 			t.Progress = i * 100 / len(pairs)
-			t.Message = fmt.Sprintf("第 %d/%d 对：%s → %s", i+1, len(pairs), p.Target, p.Disk)
+			t.Note("taskMsg.pool.mirrorPair",
+				fmt.Sprintf("第 %d/%d 对：%s → %s", i+1, len(pairs), p.Target, p.Disk),
+				map[string]string{"index": fmt.Sprintf("%d", i+1), "total": fmt.Sprintf("%d", len(pairs)), "target": p.Target, "disk": p.Disk})
 			_ = s.Store.Tasks().Update(ctx, t)
 			if err := s.Storage.AttachDisk(ctx, pool.Name, p.Target, p.Disk); err != nil {
-				return fmt.Errorf("第 %d 对（%s → %s）失败：%s；已完成 %d 对，已加的 RAID1 盘保留，处理后可对剩余的盘再次升级", i+1, p.Target, p.Disk, zfs.OperatorMessage(err), i)
+				args := map[string]string{"a0": fmt.Sprintf("%d", i+1), "a1": p.Target, "a2": p.Disk, "a4": fmt.Sprintf("%d", i)}
+				zfs.EmbedFailure(args, "a3", err)
+				return errs.Tag(fmt.Errorf("第 %d 对（%s → %s）失败：%s；已完成 %d 对，已加的 RAID1 盘保留，处理后可对剩余的盘再次升级", i+1, p.Target, p.Disk, zfs.OperatorMessage(err), i), "apiErr.bb4146c75b", args)
 			}
 		}
 		var err error
@@ -531,7 +537,7 @@ func (s PoolService) MirrorUpgrade(ctx context.Context, id string, req MirrorUpg
 
 func (s PoolService) checkMirrorPairs(ctx context.Context, pool domain.Pool, in []MirrorPair) ([]MirrorPair, error) {
 	if pool.Layout.RaidzParity() > 0 {
-		return nil, errs.Conflict(fmt.Sprintf("%s 是 %s 布局，raidz 没有可加镜像的裸盘", pool.Name, pool.Layout))
+		return nil, errs.Tag(errs.Conflict(fmt.Sprintf("%s 是 %s 布局，raidz 没有可加镜像的裸盘", pool.Name, pool.Layout)), "apiErr.5f2fcf39aa", map[string]string{"a0": fmt.Sprintf("%s", pool.Name), "a1": fmt.Sprintf("%s", pool.Layout)})
 	}
 	pairs := make([]MirrorPair, 0, len(in))
 	for _, p := range in {
@@ -542,7 +548,7 @@ func (s PoolService) checkMirrorPairs(ctx context.Context, pool domain.Pool, in 
 		pairs = append(pairs, p)
 	}
 	if len(pairs) == 0 {
-		return nil, errs.Invalid("请为每块存储盘选一块 RAID1 盘")
+		return nil, errs.Tag(errs.Invalid("请为每块存储盘选一块 RAID1 盘"), "apiErr.c0d3fb9b14", nil)
 	}
 	isData := func(path string) bool {
 		for _, d := range pool.Disks {
@@ -555,16 +561,16 @@ func (s PoolService) checkMirrorPairs(ctx context.Context, pool domain.Pool, in 
 	seenTarget, seenDisk := map[string]bool{}, map[string]bool{}
 	for _, p := range pairs {
 		if !isData(p.Target) {
-			return nil, errs.Invalid(fmt.Sprintf("%s 不是 %s 的存储盘", p.Target, pool.Name))
+			return nil, errs.Tag(errs.Invalid(fmt.Sprintf("%s 不是 %s 的存储盘", p.Target, pool.Name)), "apiErr.d497b45c9c", map[string]string{"a0": fmt.Sprintf("%s", p.Target), "a1": fmt.Sprintf("%s", pool.Name)})
 		}
 		if isData(p.Disk) {
-			return nil, errs.Invalid(fmt.Sprintf("%s 已经在 %s 里，不能再作 RAID1 盘", p.Disk, pool.Name))
+			return nil, errs.Tag(errs.Invalid(fmt.Sprintf("%s 已经在 %s 里，不能再作 RAID1 盘", p.Disk, pool.Name)), "apiErr.1ae0b2e992", map[string]string{"a0": fmt.Sprintf("%s", p.Disk), "a1": fmt.Sprintf("%s", pool.Name)})
 		}
 		if seenTarget[p.Target] {
-			return nil, errs.Invalid(fmt.Sprintf("%s 被选了两次，一块盘只加一块 RAID1 盘", p.Target))
+			return nil, errs.Tag(errs.Invalid(fmt.Sprintf("%s 被选了两次，一块盘只加一块 RAID1 盘", p.Target)), "apiErr.799e39bfca", map[string]string{"a0": fmt.Sprintf("%s", p.Target)})
 		}
 		if seenDisk[p.Disk] {
-			return nil, errs.Invalid(fmt.Sprintf("%s 被选了两次，一块空闲盘只能给一块盘做镜像", p.Disk))
+			return nil, errs.Tag(errs.Invalid(fmt.Sprintf("%s 被选了两次，一块空闲盘只能给一块盘做镜像", p.Disk)), "apiErr.09766ef2e5", map[string]string{"a0": fmt.Sprintf("%s", p.Disk)})
 		}
 		seenTarget[p.Target], seenDisk[p.Disk] = true, true
 	}
@@ -572,7 +578,7 @@ func (s PoolService) checkMirrorPairs(ctx context.Context, pool domain.Pool, in 
 		for _, p := range pairs {
 			ts, ds := diskSizeOf(all, p.Target), diskSizeOf(all, p.Disk)
 			if ts > 0 && ds > 0 && ds < ts {
-				return nil, errs.Invalid(fmt.Sprintf("%s（%s）比 %s（%s）小，RAID1 盘不能比原盘小", p.Disk, fmtBytes(ds), p.Target, fmtBytes(ts)))
+				return nil, errs.Tag(errs.Invalid(fmt.Sprintf("%s（%s）比 %s（%s）小，RAID1 盘不能比原盘小", p.Disk, fmtBytes(ds), p.Target, fmtBytes(ts))), "apiErr.7d53c0d7a3", map[string]string{"a0": fmt.Sprintf("%s", p.Disk), "a1": fmt.Sprintf("%s", fmtBytes(ds)), "a2": fmt.Sprintf("%s", p.Target), "a3": fmt.Sprintf("%s", fmtBytes(ts))})
 			}
 		}
 	}
@@ -595,16 +601,16 @@ func addSpecFor(pool domain.Pool, disks []string) (storage.PoolSpec, error) {
 		return storage.PoolSpec{Layout: layout, GroupWidth: 1, Disks: disks}, nil
 	case layout == domain.PoolLayoutMirror:
 		if len(disks) < width || len(disks)%width != 0 {
-			return storage.PoolSpec{}, errs.Invalid(fmt.Sprintf("镜像池按 %d 块一组加盘，请再选 %d 块（已选 %d 块）", width, width-len(disks)%width, len(disks)))
+			return storage.PoolSpec{}, errs.Tag(errs.Invalid(fmt.Sprintf("镜像池按 %d 块一组加盘，请再选 %d 块（已选 %d 块）", width, width-len(disks)%width, len(disks))), "apiErr.42902f97d6", map[string]string{"a0": fmt.Sprintf("%d", width), "a1": fmt.Sprintf("%d", width-len(disks)%width), "a2": fmt.Sprintf("%d", len(disks))})
 		}
 		return storage.PoolSpec{Layout: layout, GroupWidth: width, Disks: disks}, nil
 	default: // raidz：按同宽度整组加；单盘扩容走 attach
 		if len(disks) != width {
 			missing := width - len(disks)
 			if missing < 0 {
-				return storage.PoolSpec{}, errs.Invalid(fmt.Sprintf("%s 池按整组加盘，每组 %d 块，已选 %d 块，请去掉 %d 块", layout, width, len(disks), -missing))
+				return storage.PoolSpec{}, errs.Tag(errs.Invalid(fmt.Sprintf("%s 池按整组加盘，每组 %d 块，已选 %d 块，请去掉 %d 块", layout, width, len(disks), -missing)), "apiErr.7c65c1bbbd", map[string]string{"a0": fmt.Sprintf("%s", layout), "a1": fmt.Sprintf("%d", width), "a2": fmt.Sprintf("%d", len(disks)), "a3": fmt.Sprintf("%d", -missing)})
 			}
-			return storage.PoolSpec{}, errs.Invalid(fmt.Sprintf("%s 池按整组加盘，每组 %d 块，请再选 %d 块（已选 %d 块）", layout, width, missing, len(disks)))
+			return storage.PoolSpec{}, errs.Tag(errs.Invalid(fmt.Sprintf("%s 池按整组加盘，每组 %d 块，请再选 %d 块（已选 %d 块）", layout, width, missing, len(disks))), "apiErr.8b6056bd28", map[string]string{"a0": fmt.Sprintf("%s", layout), "a1": fmt.Sprintf("%d", width), "a2": fmt.Sprintf("%d", missing), "a3": fmt.Sprintf("%d", len(disks))})
 		}
 		return storage.PoolSpec{Layout: layout, GroupWidth: width, Disks: disks}, nil
 	}
@@ -614,7 +620,8 @@ func addSpecFor(pool domain.Pool, disks []string) (storage.PoolSpec, error) {
 // 本机支持扩容，否则点名缺的条件。
 func (s PoolService) checkRaidzExpand(ctx context.Context, pool domain.Pool, target string, disks []string) error {
 	if len(disks) != 1 {
-		return errs.Invalid(fmt.Sprintf("raidz 扩容一次只能加一块盘，已选 %d 块", len(disks)))
+		msg := fmt.Sprintf("raidz 扩容一次只能加一块盘，已选 %d 块", len(disks))
+		return errs.Coded(errs.Invalid(msg), "storage.raidz.oneDisk", map[string]string{"n": fmt.Sprintf("%d", len(disks))})
 	}
 	status, err := s.Storage.PoolStatus(ctx, pool.Name)
 	if err != nil {
@@ -622,17 +629,31 @@ func (s PoolService) checkRaidzExpand(ctx context.Context, pool domain.Pool, tar
 	}
 	if !status.RaidzExpandable {
 		note := status.RaidzExpandNote
+		code := status.RaidzExpandCode
+		args := map[string]string{"pool": pool.Name, "layout": string(pool.Layout), "note": note}
 		if note == "" {
 			note = "本机不支持 raidz 单盘扩容"
+			code = "storage.raidz.unsupported"
+			args["note"] = note
 		}
-		return errs.Conflict(fmt.Sprintf("%s 是 %s 布局，raidz 无法追加校验盘；raidz 单盘扩容在本机也不可用：%s。坏盘请用换盘", pool.Name, pool.Layout, note))
+		if code != "" {
+			args["note_code"] = code
+			for k, v := range status.RaidzExpandArgs {
+				if _, exists := args[k]; !exists {
+					args[k] = v
+				}
+			}
+		}
+		msg := fmt.Sprintf("%s 是 %s 布局，raidz 无法追加校验盘；raidz 单盘扩容在本机也不可用：%s。坏盘请用换盘", pool.Name, pool.Layout, note)
+		return errs.Coded(errs.Conflict(msg), "storage.raidz.cannot", args)
 	}
 	for _, v := range status.Vdevs {
 		if v.Role == domain.PoolDiskRoleData && strings.HasPrefix(v.Kind, "raidz") && v.Name == target {
 			return nil
 		}
 	}
-	return errs.Invalid(fmt.Sprintf("raidz 扩容要以组为目标（如 raidz2-0），%s 不是 %s 的 raidz 组", target, pool.Name))
+	msg := fmt.Sprintf("raidz 扩容要以组为目标（如 raidz2-0），%s 不是 %s 的 raidz 组", target, pool.Name)
+	return errs.Coded(errs.Invalid(msg), "storage.raidz.badTarget", map[string]string{"target": target, "pool": pool.Name})
 }
 
 // AddSpecial 添加 special（元数据）vdev，必须 2～3 路镜像：它丢了整个池就丢。
@@ -643,7 +664,7 @@ func (s PoolService) AddSpecial(ctx context.Context, id string, req PoolDiskRequ
 	}
 	disks := cleanStrings(req.Disks)
 	if len(disks) < 2 || len(disks) > 3 {
-		return PoolOperationResult{}, errs.Invalid(fmt.Sprintf("元数据盘必须镜像，请选 2 或 3 块（已选 %d 块）：它丢了整个池就丢", len(disks)))
+		return PoolOperationResult{}, errs.Tag(errs.Invalid(fmt.Sprintf("元数据盘必须镜像，请选 2 或 3 块（已选 %d 块）：它丢了整个池就丢", len(disks))), "apiErr.7a3cfb7eef", map[string]string{"a0": fmt.Sprintf("%d", len(disks))})
 	}
 	return s.runPoolOp(ctx, domain.TaskTypeAddSpecial, pool, func(ctx context.Context) error {
 		return s.Storage.AddSpecial(ctx, pool.Name, disks)
@@ -675,7 +696,7 @@ func (s PoolService) RemoveSpecial(ctx context.Context, id string, req PoolDiskR
 		}
 	}
 	if !found {
-		return PoolOperationResult{}, errs.Invalid(fmt.Sprintf("%s 不是 %s 的元数据盘组，元数据盘要按整组移除（如 mirror-3）", group, pool.Name))
+		return PoolOperationResult{}, errs.Tag(errs.Invalid(fmt.Sprintf("%s 不是 %s 的元数据盘组，元数据盘要按整组移除（如 mirror-3）", group, pool.Name)), "apiErr.eda14a58e1", map[string]string{"a0": fmt.Sprintf("%s", group), "a1": fmt.Sprintf("%s", pool.Name)})
 	}
 	return s.runPoolOp(ctx, domain.TaskTypeRemoveSpecial, pool, func(ctx context.Context) error {
 		return s.Storage.RemoveSpecial(ctx, pool.Name, group)
@@ -721,7 +742,7 @@ func (s PoolService) RemoveSpare(ctx context.Context, id string, req PoolDiskReq
 		}
 	}
 	if !found {
-		return PoolOperationResult{}, errs.Invalid(fmt.Sprintf("%s 不是 %s 的热备盘", disk, pool.Name))
+		return PoolOperationResult{}, errs.Tag(errs.Invalid(fmt.Sprintf("%s 不是 %s 的热备盘", disk, pool.Name)), "apiErr.d63d6a6a5b", map[string]string{"a0": fmt.Sprintf("%s", disk), "a1": fmt.Sprintf("%s", pool.Name)})
 	}
 	return s.runPoolOp(ctx, domain.TaskTypeRemoveSpare, pool, func(ctx context.Context) error {
 		return s.Storage.RemoveSpare(ctx, pool.Name, disk)
@@ -732,13 +753,13 @@ func (s PoolService) RemoveSpare(ctx context.Context, id string, req PoolDiskReq
 // raidz 布局、新盘比原盘小。
 func (s PoolService) checkAttach(ctx context.Context, pool domain.Pool, target string, disks []string) error {
 	if target == "" {
-		return errs.Invalid("请指定要加镜像的盘（target）")
+		return errs.Tag(errs.Invalid("请指定要加镜像的盘（target）"), "apiErr.5c1a397ec3", nil)
 	}
 	if len(disks) != 1 {
-		return errs.Invalid(fmt.Sprintf("一次只能给一块盘加一块 RAID1 盘，已选 %d 块", len(disks)))
+		return errs.Tag(errs.Invalid(fmt.Sprintf("一次只能给一块盘加一块 RAID1 盘，已选 %d 块", len(disks))), "apiErr.23024298cd", map[string]string{"a0": fmt.Sprintf("%d", len(disks))})
 	}
 	if pool.Layout.RaidzParity() > 0 {
-		return errs.Conflict(fmt.Sprintf("%s 是 %s 布局，raidz 无法追加校验盘；坏盘请用换盘", pool.Name, pool.Layout))
+		return errs.Tag(errs.Conflict(fmt.Sprintf("%s 是 %s 布局，raidz 无法追加校验盘；坏盘请用换盘", pool.Name, pool.Layout)), "apiErr.607ca30cbd", map[string]string{"a0": fmt.Sprintf("%s", pool.Name), "a1": fmt.Sprintf("%s", pool.Layout)})
 	}
 	isData := false
 	for _, d := range pool.Disks {
@@ -748,16 +769,17 @@ func (s PoolService) checkAttach(ctx context.Context, pool domain.Pool, target s
 		}
 	}
 	if !isData {
-		return errs.Invalid(fmt.Sprintf("%s 不是 %s 的存储盘，只有存储盘可以加镜像", target, pool.Name))
+		return errs.Tag(errs.Invalid(fmt.Sprintf("%s 不是 %s 的存储盘，只有存储盘可以加镜像", target, pool.Name)), "apiErr.a556e5ffe8", map[string]string{"a0": fmt.Sprintf("%s", target), "a1": fmt.Sprintf("%s", pool.Name)})
 	}
 	if storage.SameDisk(disks[0], target) {
-		return errs.Invalid("RAID1 盘不能是原盘自己")
+		return errs.Tag(errs.Invalid("RAID1 盘不能是原盘自己"), "apiErr.7e5c1aa28d", nil)
 	}
+
 	// 容量来自 lsblk 仅作提前提示；未知时不拒绝，zpool 会真正校验。
 	if all, err := s.Storage.ListDisks(ctx); err == nil {
 		targetSize, newSize := diskSizeOf(all, target), diskSizeOf(all, disks[0])
 		if targetSize > 0 && newSize > 0 && newSize < targetSize {
-			return errs.Invalid(fmt.Sprintf("%s（%s）比 %s（%s）小，RAID1 盘不能比原盘小", disks[0], fmtBytes(newSize), target, fmtBytes(targetSize)))
+			return errs.Tag(errs.Invalid(fmt.Sprintf("%s（%s）比 %s（%s）小，RAID1 盘不能比原盘小", disks[0], fmtBytes(newSize), target, fmtBytes(targetSize))), "apiErr.7d53c0d7a3", map[string]string{"a0": fmt.Sprintf("%s", disks[0]), "a1": fmt.Sprintf("%s", fmtBytes(newSize)), "a2": fmt.Sprintf("%s", target), "a3": fmt.Sprintf("%s", fmtBytes(targetSize))})
 		}
 	}
 	return nil
@@ -831,14 +853,14 @@ const (
 // device removal，raidz 成员也不能 detach）。读不到 vdev 树时按 stripe 成员处理。
 func removalFor(pool domain.Pool, status domain.PoolStatus, disk string) (removalKind, error) {
 	if pool.Layout.RaidzParity() > 0 {
-		return 0, errs.Conflict(fmt.Sprintf("%s 是 %s 布局，raidz 不能移盘；坏盘请用换盘", pool.Name, pool.Layout))
+		return 0, errs.Tag(errs.Conflict(fmt.Sprintf("%s 是 %s 布局，raidz 不能移盘；坏盘请用换盘", pool.Name, pool.Layout)), "apiErr.4c08ea27d1", map[string]string{"a0": fmt.Sprintf("%s", pool.Name), "a1": fmt.Sprintf("%s", pool.Layout)})
 	}
 	if len(status.Vdevs) == 0 {
 		return removalRemove, nil
 	}
 	for _, v := range status.Vdevs {
 		if v.Role == domain.PoolDiskRoleData && strings.HasPrefix(v.Kind, "raidz") {
-			return 0, errs.Conflict(fmt.Sprintf("%s 含有 raidz 组 %s，含 raidz 的池不能移盘；坏盘请用换盘", pool.Name, v.Name))
+			return 0, errs.Tag(errs.Conflict(fmt.Sprintf("%s 含有 raidz 组 %s，含 raidz 的池不能移盘；坏盘请用换盘", pool.Name, v.Name)), "apiErr.70ed4af6c7", map[string]string{"a0": fmt.Sprintf("%s", pool.Name), "a1": fmt.Sprintf("%s", v.Name)})
 		}
 	}
 	for _, v := range status.Vdevs {
@@ -857,7 +879,7 @@ func removalFor(pool domain.Pool, status domain.PoolStatus, disk string) (remova
 			}
 		}
 	}
-	return 0, errs.Invalid(fmt.Sprintf("%s 不是 %s 的存储盘或分组，无法移除", disk, pool.Name))
+	return 0, errs.Tag(errs.Invalid(fmt.Sprintf("%s 不是 %s 的存储盘或分组，无法移除", disk, pool.Name)), "apiErr.59ebf08720", map[string]string{"a0": fmt.Sprintf("%s", disk), "a1": fmt.Sprintf("%s", pool.Name)})
 }
 
 func (s PoolService) ReplaceDisk(ctx context.Context, id string, req PoolReplaceDiskRequest) (PoolOperationResult, error) {
@@ -978,8 +1000,7 @@ func (s PoolService) localPool(ctx context.Context, id string) (domain.Pool, err
 	if srv, err := s.Store.Servers().Get(ctx, pool.ServerID); err == nil && srv.IP != "" {
 		where = srv.IP
 	}
-	return domain.Pool{}, errs.Conflict(fmt.Sprintf("存储池 %s 在节点 %s 上，不在本机：请在「存储池管理」里对那台节点操作",
-		pool.Name, where))
+	return domain.Pool{}, errs.Tag(errs.Conflict(fmt.Sprintf("存储池 %s 在节点 %s 上，不在本机：请在「存储池管理」里对那台节点操作", pool.Name, where)), "apiErr.7f9d6a4cf3", map[string]string{"a0": fmt.Sprintf("%s", pool.Name), "a1": fmt.Sprintf("%s", where)})
 }
 
 // ownerGone 判断池属于另一台已停止心跳（或已不在名册中）的节点。
@@ -1113,6 +1134,8 @@ func poolItem(pool domain.Pool, status domain.PoolStatus) PoolItem {
 		Groups:          groups,
 		RaidzExpandable: status.RaidzExpandable,
 		RaidzExpandNote: status.RaidzExpandNote,
+		RaidzExpandCode: status.RaidzExpandCode,
+		RaidzExpandArgs: status.RaidzExpandArgs,
 		Capacity:        pool.Capacity,
 		Used:            pool.Used,
 		Health:          status.Health,
@@ -1270,7 +1293,7 @@ func (s PoolService) ensurePoolCountBelowLimit(ctx context.Context, name string)
 		}
 	}
 	if count >= 2 {
-		return errs.Invalid("每个节点最多两个存储池（一个数据池、一个备份池），不能再创建 " + name + "。如需更多容量，请给数据池添加磁盘")
+		return errs.Tag(errs.Invalid("每个节点最多两个存储池（一个数据池、一个备份池），不能再创建 "+name+"。如需更多容量，请给数据池添加磁盘"), "apiErr.c2128bd250", map[string]string{"a0": fmt.Sprintf("%s", name)})
 	}
 	return nil
 }
@@ -1530,7 +1553,7 @@ func (s PoolService) ensureNoInstallation(ctx context.Context, poolID string) er
 	}
 	for _, sess := range sessions {
 		if sess.Active() && sess.PoolID == poolID {
-			return errs.Conflict("请先完成或取消客户机「" + sess.MAC + "」创建镜像的任务，再销毁它使用的存储池")
+			return errs.Tag(errs.Conflict("请先完成或取消客户机「"+sess.MAC+"」创建镜像的任务，再销毁它使用的存储池"), "apiErr.450ebece62", map[string]string{"a0": fmt.Sprintf("%s", sess.MAC)})
 		}
 	}
 	return nil

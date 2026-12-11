@@ -3,10 +3,12 @@ package local
 import (
 	"context"
 	"fmt"
+	"slices"
+
+	"github.com/tianwei/diskless/internal/control/errs"
 	"github.com/tianwei/diskless/internal/domain"
 	"github.com/tianwei/diskless/internal/storage"
 	"github.com/tianwei/diskless/internal/storage/iscsi"
-	"slices"
 )
 
 func (a *Agent) CreateModelAdaptation(ctx context.Context, req storage.ModelAdaptReq) (storage.LUNInfo, error) {
@@ -22,7 +24,7 @@ func (a *Agent) CreateModelAdaptation(ctx context.Context, req storage.ModelAdap
 	for _, dataset := range datasets {
 		c := storage.Classify(datasetName(dataset))
 		if c.MAC == storage.NormalizeMAC(req.MAC) && (c.Kind == storage.CarrierInstallation || c.Kind == storage.CarrierSuper) {
-			return storage.LUNInfo{}, fmt.Errorf("客户机 %s 有其他安装或超管磁盘，请先结束原任务后再适配", req.MAC)
+			return storage.LUNInfo{}, errs.Tag(fmt.Errorf("客户机 %s 有其他安装或超管磁盘，请先结束原任务后再适配", req.MAC), "apiErr.d9cdf7d448", map[string]string{"a0": fmt.Sprintf("%s", req.MAC)})
 		}
 	}
 	if err := a.installationOffline(ctx, req.MAC); err != nil {

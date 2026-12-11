@@ -562,6 +562,7 @@ func (p *fakePool) RemoveSpecial(context.Context, string, string) error       { 
 func (p *fakePool) AddSpare(context.Context, string, []string) error          { return nil }
 func (p *fakePool) RemoveSpare(context.Context, string, string) error         { return nil }
 func (p *fakePool) RaidzExpansion(context.Context, string) (bool, string)     { return false, "" }
+func (p *fakePool) RaidzInfo(context.Context, string) zfs.RaidzInfo           { return zfs.RaidzInfo{} }
 func (p *fakePool) RemoveDisk(context.Context, string, string) error          { return nil }
 func (p *fakePool) ReplaceDisk(context.Context, string, string, string) error { return nil }
 func (p *fakePool) AddReadCache(context.Context, string, []string) error      { return nil }

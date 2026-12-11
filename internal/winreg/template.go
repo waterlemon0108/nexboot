@@ -9,6 +9,8 @@ import (
 	"strconv"
 	"strings"
 	"unicode/utf16"
+
+	"github.com/tianwei/diskless/internal/control/errs"
 )
 
 // TemplateParams 是套用网卡模板时每台机器各自填的部分。ControlSet 与 ClassKey 由写入时从注册表里读出。
@@ -35,7 +37,7 @@ var (
 // 占位符：{{INSTANCE}}（键名里的路径）、{{INSTANCE_ESC}}（值里的路径，反斜杠加倍）、{{GUID}}、{{MAC}}、{{CONTROLSET}}、{{CLASSKEY}}。
 func RenderTemplate(tpl string, p TemplateParams) (string, error) {
 	if !validInstance.MatchString(p.Instance) || !validGUID.MatchString(p.GUID) || !validMAC.MatchString(p.MAC) || !validCS.MatchString(p.ControlSet) || !validClass.MatchString(p.ClassKey) {
-		return "", fmt.Errorf("网卡模板参数无效")
+		return "", errs.Tag(fmt.Errorf("网卡模板参数无效"), "apiErr.b3a235b5e8", nil)
 	}
 	var bad string
 	out := placeholder.ReplaceAllStringFunc(tpl, func(m string) string {
@@ -57,16 +59,16 @@ func RenderTemplate(tpl string, p TemplateParams) (string, error) {
 		return m
 	})
 	if bad != "" {
-		return "", fmt.Errorf("网卡模板含未知占位符 %s", bad)
+		return "", errs.Tag(fmt.Errorf("网卡模板含未知占位符 %s", bad), "apiErr.6709c833aa", map[string]string{"a0": fmt.Sprintf("%s", bad)})
 	}
 	headers := regHeader.FindAllStringSubmatch(out, -1)
 	if len(headers) == 0 {
-		return "", fmt.Errorf("网卡模板里没有注册表键")
+		return "", errs.Tag(fmt.Errorf("网卡模板里没有注册表键"), "apiErr.0250701ff5", nil)
 	}
 	allowed := prefix + "\\" + p.ControlSet + "\\"
 	for _, h := range headers {
 		if !strings.HasPrefix(h[1], allowed) {
-			return "", fmt.Errorf("网卡模板只能写当前控制集，发现越界的键：%s", h[1])
+			return "", errs.Tag(fmt.Errorf("网卡模板只能写当前控制集，发现越界的键：%s", h[1]), "apiErr.9851ccfc2b", map[string]string{"a0": fmt.Sprintf("%s", h[1])})
 		}
 	}
 	return out, nil
@@ -83,7 +85,7 @@ func freeClassKey(exported string) (string, error) {
 		}
 	}
 	if max >= 9998 {
-		return "", fmt.Errorf("网卡类实例编号已用尽")
+		return "", errs.Tag(fmt.Errorf("网卡类实例编号已用尽"), "apiErr.b1476acb8c", nil)
 	}
 	return fmt.Sprintf("%04d", max+1), nil
 }

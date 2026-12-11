@@ -11,10 +11,11 @@ import (
 	"strings"
 	"time"
 
+	"github.com/tianwei/diskless/internal/control/errs"
 	"github.com/tianwei/diskless/internal/storage"
 )
 
-var errNoGrubConfig = errors.New("根分区和单独的 /boot 分区里都没有 grub/grub.cfg，无法自动加上 iSCSI 开机参数")
+var errNoGrubConfig = errs.Tag(errors.New("根分区和单独的 /boot 分区里都没有 grub/grub.cfg，无法自动加上 iSCSI 开机参数"), "apiErr.caa085a903", nil)
 
 var (
 	grubLinuxLineRe  = regexp.MustCompile(`(?m)^([ \t]*linux(?:efi|16)?[ \t]+\S.*?)[ \t]*$`)

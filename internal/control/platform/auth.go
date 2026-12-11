@@ -18,7 +18,7 @@ import (
 )
 
 var (
-	ErrInvalidCredentials = errs.Unauthorized("invalid username or password")
+	ErrInvalidCredentials = errs.Tag(errs.Unauthorized("invalid username or password"), "apiErr.0533c71007", nil)
 	ErrAuthSecretRequired = errors.New("jwt secret is required")
 )
 

@@ -52,6 +52,26 @@ func TestImportImageAutoTriggersHealthCheck(t *testing.T) {
 	}
 }
 
+func TestHealthReportKeepsItemSentenceCode(t *testing.T) {
+	ctx := context.Background()
+	st := newImageTestStore(t)
+	now := time.Date(2026, 7, 1, 12, 0, 0, 0, time.UTC)
+	fake := &fakeImageStorage{now: now, inspectReport: storage.InspectReport{Level: domain.HealthBlock, Items: []storage.InspectItem{{
+		Name: "msiscsi", Level: domain.HealthBlock, Detail: "msiscsi.sys 缺失", DetailCode: "health.item.msiscsi.missing",
+	}}}}
+	service := ImageService{ImportDir: testImportDir, Store: st, Storage: fake, Now: func() time.Time { return now }}
+	if _, err := service.ImportImage(ctx, ImportImageRequest{Name: "win11", SourcePath: "/var/lib/ndiskless/imports/win11.zfs", OSType: domain.OSTypeWindows}); err != nil {
+		t.Fatal(err)
+	}
+	report, err := st.ImageHealthReports().GetByImage(ctx, "win11")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(report.Items) != 1 || report.Items[0].DetailCode != "health.item.msiscsi.missing" || report.Items[0].Detail != "msiscsi.sys 缺失" {
+		t.Fatalf("item = %#v", report.Items)
+	}
+}
+
 func TestRunHealthCheckOverwritesPreviousReport(t *testing.T) {
 	ctx := context.Background()
 	st := newImageTestStore(t)

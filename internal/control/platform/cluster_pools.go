@@ -9,6 +9,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/tianwei/diskless/internal/control/errs"
 	"github.com/tianwei/diskless/internal/control/ops"
 	"github.com/tianwei/diskless/internal/control/place"
 	"github.com/tianwei/diskless/internal/store"
@@ -16,14 +17,16 @@ import (
 
 // ClusterPoolView 是一个节点的池以及是否联系得上它。
 type ClusterPoolView struct {
-	NodeID    string         `json:"node_id"`
-	IP        string         `json:"ip"`
-	Role      string         `json:"role"`
-	IsSelf    bool           `json:"is_self"`
-	Online    bool           `json:"online"`
-	Reachable bool           `json:"reachable"`
-	Error     string         `json:"error,omitempty"`
-	Pools     []ops.PoolItem `json:"pools"`
+	NodeID    string            `json:"node_id"`
+	IP        string            `json:"ip"`
+	Role      string            `json:"role"`
+	IsSelf    bool              `json:"is_self"`
+	Online    bool              `json:"online"`
+	Reachable bool              `json:"reachable"`
+	Error     string            `json:"error,omitempty"`
+	ErrorCode string            `json:"error_code,omitempty"`
+	ErrorArgs map[string]string `json:"error_args,omitempty"`
+	Pools     []ops.PoolItem    `json:"pools"`
 }
 
 // ClusterPoolsResult 是各节点视图和集群合计。合计只计读得到的，给没应答的节点算 0 会低估集群容量。
@@ -77,6 +80,7 @@ func (c ClusterPools) List(ctx context.Context) (ClusterPoolsResult, error) {
 				view.Pools, view.Reachable = pools, true
 			} else {
 				view.Error = err.Error()
+				view.ErrorCode, view.ErrorArgs = errs.Code(err)
 			}
 			out[i] = view
 			continue
@@ -85,6 +89,7 @@ func (c ClusterPools) List(ctx context.Context) (ClusterPoolsResult, error) {
 		if srv.APIURL == "" || !view.Online {
 			if !view.Online {
 				out[i].Error = "节点失联"
+				out[i].ErrorCode = "cluster.nodeOffline"
 			}
 			continue
 		}
@@ -96,6 +101,7 @@ func (c ClusterPools) List(ctx context.Context) (ClusterPoolsResult, error) {
 			pools, err := fetch(nctx, apiURL)
 			if err != nil {
 				out[idx].Error = err.Error()
+				out[idx].ErrorCode, out[idx].ErrorArgs = errs.Code(err)
 				return
 			}
 			out[idx].Pools, out[idx].Reachable = pools, true
@@ -137,7 +143,7 @@ func (c ClusterPools) NodePoolNames(ctx context.Context, nodeID string) ([]strin
 			return nil, gerr
 		}
 		if srv.APIURL == "" {
-			return nil, fmt.Errorf("节点 %s 没有登记管理地址", nodeID)
+			return nil, errs.Tag(fmt.Errorf("节点 %s 没有登记管理地址", nodeID), "apiErr.dc404744ec", map[string]string{"a0": fmt.Sprintf("%s", nodeID)})
 		}
 		timeout := c.Timeout
 		if timeout == 0 {

@@ -2,7 +2,8 @@ import React from 'react';
 import { render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { describe, expect, it, vi } from 'vitest';
-import { Field, SegFilter, Tip } from './primitives.jsx';
+import { Field, Pager, SegFilter, Tip } from './primitives.jsx';
+import i18n from '../i18n.js';
 import { Modal } from './overlay.jsx';
 
 // SegFilter 按鸭子类型读选项，计数字段是 `o.n`；用例钉住双方约定的结构，传错字段名时计数会静默不显示。
@@ -94,6 +95,15 @@ describe('Tip', () => {
     } finally {
       spy.mockRestore();
     }
+  });
+
+  it('分页总数和下一页跟着语言走', async () => {
+    await i18n.changeLanguage('en');
+    render(<Pager page={1} size={10} total={35} onPage={() => {}} onSize={() => {}}/>);
+    expect(screen.getByText('Total 35')).toBeTruthy();
+    expect(screen.queryByText('共 35 条')).toBeNull();
+    expect(screen.getByRole('button', { name: 'Next' })).toBeTruthy();
+    expect(screen.queryByRole('button', { name: '下一页' })).toBeNull();
   });
 
   it('页面滚动时收起，免得浮层和按钮错开', async () => {

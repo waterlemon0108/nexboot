@@ -45,17 +45,17 @@ func (h AdoptHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		})
 	case r.Method == http.MethodPost && strings.HasSuffix(r.URL.Path, "/adopt"):
 		if h.Disabled {
-			http.Error(w, "本机已关闭自动纳管（NDISKLESS_ADOPT_OFF），请在本机界面手动加入集群", http.StatusForbidden)
+			writePlainCoded(w, http.StatusForbidden, "apiErr.adopt.disabled", "本机已关闭自动纳管（NDISKLESS_ADOPT_OFF），请在本机界面手动加入集群")
 			return
 		}
 		if h.Factory == nil || !h.Factory(r.Context()) {
-			http.Error(w, "本机不是出厂态（已有数据池或已在集群中），不接受自动纳管。"+
-				"如果确实要把它加入集群，请到它自己的界面上手动加入", http.StatusConflict)
+			writePlainCoded(w, http.StatusConflict, "apiErr.adopt.notFactory", "本机不是出厂态（已有数据池或已在集群中），不接受自动纳管。"+
+				"如果确实要把它加入集群，请到它自己的界面上手动加入")
 			return
 		}
 		var req JoinRequest
 		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
-			http.Error(w, "请求格式不正确", http.StatusBadRequest)
+			writePlainCoded(w, http.StatusBadRequest, "apiErr.join.badBody", "请求格式不正确")
 			return
 		}
 		if err := h.Adopt(r.Context(), req); err != nil {

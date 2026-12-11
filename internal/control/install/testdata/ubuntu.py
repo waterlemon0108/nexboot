@@ -26,7 +26,7 @@ def run(phase, error_once=False, identity_error=False):
             path.return_value.write_text.assert_called_once_with('')
             command.assert_called_once_with(['systemctl','poweroff'],check=True)
         elif phase=='verifying':
-            assert calls==[{'attempt':1,'phase':'verified','boot_id':'this-boot','message':'Ubuntu 普通无盘启动回报成功'}]
+            assert calls==[{'attempt':1,'phase':'verified','boot_id':'this-boot','message':'Ubuntu 普通无盘启动回报成功','message_code':'install.report.ubuntuVerified'}]
             command.assert_not_called()
         else:
             assert calls==[]

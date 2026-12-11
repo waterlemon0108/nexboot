@@ -225,17 +225,19 @@ var clientCloneCodec = entityCodec[domain.ClientClone]{
 
 var taskCodec = entityCodec[domain.Task]{
 	table:   "tasks",
-	columns: []string{"id", "type", "target_ref", "status", "progress", "message", "result", "error", "created_at", "finished_at", "node"},
+	columns: []string{"id", "type", "target_ref", "status", "progress", "message", "message_code", "message_args", "result", "error", "error_code", "error_args", "created_at", "finished_at", "node"},
 	values: func(v domain.Task) []any {
-		return []any{v.ID, string(v.Type), v.TargetRef, string(v.Status), v.Progress, v.Message, v.Result, v.Error, timeValue(v.CreatedAt), timePtrValue(v.FinishedAt), v.Node}
+		return []any{v.ID, string(v.Type), v.TargetRef, string(v.Status), v.Progress, v.Message, v.MessageCode, alarmArgsValue(v.MessageArgs), v.Result, v.Error, v.ErrorCode, alarmArgsValue(v.ErrorArgs), timeValue(v.CreatedAt), timePtrValue(v.FinishedAt), v.Node}
 	},
 	scan: func(s rowScanner) (domain.Task, error) {
 		var v domain.Task
-		var typ, status, created string
+		var typ, status, created, messageArgs, errorArgs string
 		var finished sql.NullString
-		if err := s.Scan(&v.ID, &typ, &v.TargetRef, &status, &v.Progress, &v.Message, &v.Result, &v.Error, &created, &finished, &v.Node); err != nil {
+		if err := s.Scan(&v.ID, &typ, &v.TargetRef, &status, &v.Progress, &v.Message, &v.MessageCode, &messageArgs, &v.Result, &v.Error, &v.ErrorCode, &errorArgs, &created, &finished, &v.Node); err != nil {
 			return v, err
 		}
+		v.MessageArgs = alarmArgsScan(messageArgs)
+		v.ErrorArgs = alarmArgsScan(errorArgs)
 		t, err := parseTime(created)
 		if err != nil {
 			return v, err
@@ -248,17 +250,18 @@ var taskCodec = entityCodec[domain.Task]{
 
 var alarmCodec = entityCodec[domain.Alarm]{
 	table:   "alarms",
-	columns: []string{"id", "alarm_key", "severity", "type", "source", "resource", "threshold", "value", "status", "message", "created_at", "updated_at", "recovered_at"},
+	columns: []string{"id", "alarm_key", "severity", "type", "source", "resource", "threshold", "value", "status", "message", "message_code", "message_args", "created_at", "updated_at", "recovered_at"},
 	values: func(v domain.Alarm) []any {
-		return []any{v.ID, v.AlarmKey, v.Severity, v.Type, v.Source, v.Resource, v.Threshold, v.Value, v.Status, v.Message, timeValue(v.CreatedAt), timeValue(v.UpdatedAt), timePtrValue(v.RecoveredAt)}
+		return []any{v.ID, v.AlarmKey, v.Severity, v.Type, v.Source, v.Resource, v.Threshold, v.Value, v.Status, v.Message, v.MessageCode, alarmArgsValue(v.MessageArgs), timeValue(v.CreatedAt), timeValue(v.UpdatedAt), timePtrValue(v.RecoveredAt)}
 	},
 	scan: func(s rowScanner) (domain.Alarm, error) {
 		var v domain.Alarm
-		var created, updated string
+		var created, updated, args string
 		var recovered sql.NullString
-		if err := s.Scan(&v.ID, &v.AlarmKey, &v.Severity, &v.Type, &v.Source, &v.Resource, &v.Threshold, &v.Value, &v.Status, &v.Message, &created, &updated, &recovered); err != nil {
+		if err := s.Scan(&v.ID, &v.AlarmKey, &v.Severity, &v.Type, &v.Source, &v.Resource, &v.Threshold, &v.Value, &v.Status, &v.Message, &v.MessageCode, &args, &created, &updated, &recovered); err != nil {
 			return v, err
 		}
+		v.MessageArgs = alarmArgsScan(args)
 		var err error
 		if v.CreatedAt, err = parseTime(created); err != nil {
 			return v, err
@@ -440,6 +443,28 @@ func stringPtr(v sql.NullString) *string {
 func stringsValue(v []string) string {
 	b, _ := json.Marshal(v)
 	return string(b)
+}
+
+func alarmArgsValue(m map[string]string) string {
+	if len(m) == 0 {
+		return ""
+	}
+	b, err := json.Marshal(m)
+	if err != nil {
+		return ""
+	}
+	return string(b)
+}
+
+func alarmArgsScan(s string) map[string]string {
+	if s == "" {
+		return nil
+	}
+	var m map[string]string
+	if json.Unmarshal([]byte(s), &m) != nil {
+		return nil
+	}
+	return m
 }
 
 func parseStrings(v string) ([]string, error) {

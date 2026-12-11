@@ -2,6 +2,7 @@ package platform
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"strings"
 	"time"
@@ -123,12 +124,14 @@ func consistencyAlarmConditions(report ops.ConsistencyReport) []AlarmCondition {
 			severity, kind = "error", "库与池不一致"
 		}
 		conds = append(conds, AlarmCondition{
-			Key:      "consistency:" + issue.Kind + ":" + issue.Ref,
-			Severity: severity,
-			Type:     kind,
-			Resource: issue.Ref,
-			Value:    issue.Kind,
-			Message:  issue.Detail,
+			Key:         "consistency:" + issue.Kind + ":" + issue.Ref,
+			Severity:    severity,
+			Type:        kind,
+			Resource:    issue.Ref,
+			Value:       issue.Kind,
+			Message:     issue.Detail,
+			MessageCode: issue.DetailCode,
+			MessageArgs: issue.DetailArgs,
 		})
 	}
 	return conds
@@ -152,14 +155,17 @@ func groupNetworkAlarmConditions(groups []domain.Group, client assets.ClientNetw
 			for i, a := range hit {
 				addrs[i] = a.String()
 			}
+			joined := strings.Join(addrs, "、")
 			conds = append(conds, AlarmCondition{
 				Key:      "group-server-addr:" + g.ID,
 				Severity: "error",
 				Type:     "分组地址含服务器地址",
 				Resource: g.ID,
-				Value:    strings.Join(addrs, "、"),
+				Value:    joined,
 				Message: fmt.Sprintf("请到分组页改分组 %s 的起始 IP 或台数：它的地址范围包含服务器地址 %s，分到这个地址的客户机会和服务器冲突",
-					g.Name, strings.Join(addrs, "、")),
+					g.Name, joined),
+				MessageCode: "alarm.group.server_addr",
+				MessageArgs: map[string]string{"name": g.Name, "addrs": joined},
 			})
 		}
 		switch assets.ClassifyGroupNetwork(g, client) {
@@ -172,6 +178,8 @@ func groupNetworkAlarmConditions(groups []domain.Group, client assets.ClientNetw
 				Value:    g.StartIP,
 				Message: fmt.Sprintf("分组 %s 的网段 %s 不在服务器客户机网卡 %s（%s）的网段内，这组客户机拿不到地址、开不了机；到分组页点「改到服务器网段」，或在系统参数打开「跨网段分组」",
 					g.Name, g.StartIP, client.Iface, strings.Join(nets, "、")),
+				MessageCode: "alarm.group.blocked",
+				MessageArgs: map[string]string{"name": g.Name, "start": g.StartIP, "iface": client.Iface, "nets": strings.Join(nets, "、")},
 			})
 		case assets.NetworkRelay:
 			gw := strings.TrimSpace(g.Gateway)
@@ -191,6 +199,8 @@ func groupNetworkAlarmConditions(groups []domain.Group, client assets.ClientNetw
 				Value:    gw,
 				Message: fmt.Sprintf("从服务器 ping 不通分组 %s 的网关 %s。客户机可能拿不到地址：请网管检查该 VLAN 三层接口上的 DHCP 中继（helper-address %s）和到服务器的路由（交换机禁 ping 时可忽略）",
 					g.Name, gw, server),
+				MessageCode: "alarm.group.relay",
+				MessageArgs: map[string]string{"name": g.Name, "gateway": gw, "server": server},
 			})
 		}
 	}
@@ -213,6 +223,7 @@ func poolAlarmConditions(items []ops.PoolItem, th AlarmThresholds) []AlarmCondit
 			conds = append(conds, AlarmCondition{
 				Key: "pool-health:" + p.Name, Severity: "error", Type: "存储池降级",
 				Resource: p.Name, Value: p.Health, Message: "存储池 " + p.Name + " 健康状态 " + p.Health,
+				MessageCode: "alarm.pool.degraded", MessageArgs: map[string]string{"pool": p.Name, "health": p.Health},
 			})
 		}
 		// 镜像数据组掉了成员时再坏一块就丢池；按组和盘点名，让操作者知道去换哪块。
@@ -238,15 +249,21 @@ func poolAlarmConditions(items []ops.PoolItem, th AlarmThresholds) []AlarmCondit
 			conds = append(conds, AlarmCondition{
 				Key: "pool-mirror:" + p.Name + ":" + g.Name, Severity: sev, Type: "镜像组降级",
 				Resource: p.Name + "/" + g.Name, Value: fmt.Sprintf("%d/%d 在线", online, len(g.Disks)),
-				Message: fmt.Sprintf("存储池 %s 的 %s 仅剩 %d 路在线（%s），再坏一块该组数据即丢；请尽快换盘", p.Name, g.Name, online, strings.Join(out, "、")),
+				Message:     fmt.Sprintf("存储池 %s 的 %s 仅剩 %d 路在线（%s），再坏一块该组数据即丢；请尽快换盘", p.Name, g.Name, online, strings.Join(out, "、")),
+				MessageCode: "alarm.pool.mirror",
+				MessageArgs: map[string]string{
+					"pool": p.Name, "group": g.Name,
+					"online": fmt.Sprintf("%d", online), "total": fmt.Sprintf("%d", len(g.Disks)),
+					"disks": strings.Join(out, "、"), "value_code": "alarm.value.mirrorOnline",
+				},
 			})
 		}
 		if p.Capacity > 0 {
 			pct := float64(p.Used) / float64(p.Capacity) * 100
 			if pct >= th.PoolCapErrorPct {
-				conds = append(conds, AlarmCondition{Key: "pool-cap:" + p.Name, Severity: "error", Type: "存储池将满", Resource: p.Name, Threshold: fmt.Sprintf("≥%.0f%%", th.PoolCapErrorPct), Value: fmt.Sprintf("%.0f%%", pct), Message: "存储池 " + p.Name + " 容量告急"})
+				conds = append(conds, AlarmCondition{Key: "pool-cap:" + p.Name, Severity: "error", Type: "存储池将满", Resource: p.Name, Threshold: fmt.Sprintf("≥%.0f%%", th.PoolCapErrorPct), Value: fmt.Sprintf("%.0f%%", pct), Message: "存储池 " + p.Name + " 容量告急", MessageCode: "alarm.pool.capacity_critical", MessageArgs: map[string]string{"pool": p.Name}})
 			} else if pct >= th.PoolCapWarnPct {
-				conds = append(conds, AlarmCondition{Key: "pool-cap:" + p.Name, Severity: "warn", Type: "存储池将满", Resource: p.Name, Threshold: fmt.Sprintf("≥%.0f%%", th.PoolCapWarnPct), Value: fmt.Sprintf("%.0f%%", pct), Message: "存储池 " + p.Name + " 容量偏高"})
+				conds = append(conds, AlarmCondition{Key: "pool-cap:" + p.Name, Severity: "warn", Type: "存储池将满", Resource: p.Name, Threshold: fmt.Sprintf("≥%.0f%%", th.PoolCapWarnPct), Value: fmt.Sprintf("%.0f%%", pct), Message: "存储池 " + p.Name + " 容量偏高", MessageCode: "alarm.pool.capacity_high", MessageArgs: map[string]string{"pool": p.Name}})
 			}
 		}
 	}
@@ -264,15 +281,38 @@ func serviceAlarmConditions(items []ServiceItem) []AlarmCondition {
 		// 先说操作者失去了什么，而不是 unit 的 ActiveState；服务层有说明时放在 Detail。
 		sev := "error"
 		msg := "关键服务 " + s.Label + " 未运行 (" + s.Status + ")"
+		code, args := serviceAlarmCode(s.Key, "down", "alarm.service.down", map[string]string{"label": s.Label, "status": s.Status})
 		if s.Detail != "" {
 			msg = "关键服务 " + s.Label + "：" + s.Detail
+			code, args = "alarm.service.detail", map[string]string{"label": s.Label, "detail": s.Detail}
+			switch s.DetailCode {
+			case "service.detail.standby":
+				code, args = serviceAlarmCode(s.Key, "standby", code, args)
+			case "service.detail.kernel":
+				code, args = serviceAlarmCode(s.Key, "kernel", code, args)
+			}
 		}
 		if s.Status == "not-installed" {
 			sev, msg = "warn", "关键服务 "+s.Label+" 未安装"
+			code, args = serviceAlarmCode(s.Key, "missing", "alarm.service.missing", map[string]string{"label": s.Label})
 		}
-		conds = append(conds, AlarmCondition{Key: "service-down:" + s.Key, Severity: sev, Type: "服务异常", Resource: s.Unit, Value: s.Status, Message: msg})
+		conds = append(conds, AlarmCondition{Key: "service-down:" + s.Key, Severity: sev, Type: "服务异常", Resource: s.Unit, Value: s.Status, Message: msg, MessageCode: code, MessageArgs: args})
 	}
 	return conds
+}
+
+// serviceAlarmCode 用固定服务名的整句，避免英文界面里还嵌着中文服务名。不认识的服务仍用带原文的通用句。
+func serviceAlarmCode(key, kind, fallback string, fallbackArgs map[string]string) (string, map[string]string) {
+	switch key {
+	case "dnsmasq", "iscsi", "zfs", "ndiskless":
+		switch kind {
+		case "down":
+			return "alarm.service." + key + ".down", map[string]string{"status": fallbackArgs["status"]}
+		case "standby", "kernel", "missing":
+			return "alarm.service." + key + "." + kind, nil
+		}
+	}
+	return fallback, fallbackArgs
 }
 
 // backupAlarmConditions 报告备份悄悄失效的两种情况：上一轮失败，或开了定时备份却没有备份池。
@@ -280,14 +320,34 @@ func backupAlarmConditions(status ops.BackupStatus) []AlarmCondition {
 	var conds []AlarmCondition
 	if t := status.Task; t != nil && t.Status == domain.TaskStatusFailed {
 		msg := t.Error
+		args := map[string]string{}
 		if msg == "" {
 			msg = "备份任务失败"
+			args["error"] = msg
+			args["error_code"] = "errPhrase.backupTaskFailed"
+		} else {
+			args["error"] = msg
+			if t.ErrorCode != "" {
+				args["error_code"] = t.ErrorCode
+				if len(t.ErrorArgs) > 0 {
+					if raw, err := json.Marshal(t.ErrorArgs); err == nil {
+						args["error_args"] = string(raw)
+					}
+				}
+			}
 		}
-		conds = append(conds, AlarmCondition{Key: "backup-error", Severity: "warn", Type: "备份失败", Resource: "backup", Value: msg, Message: "上一轮备份失败：" + msg})
+		if args["error_code"] != "" {
+			args["value_code"] = args["error_code"]
+			if args["error_args"] != "" {
+				args["value_args"] = args["error_args"]
+			}
+		}
+		conds = append(conds, AlarmCondition{Key: "backup-error", Severity: "warn", Type: "备份失败", Resource: "backup", Value: msg, Message: "上一轮备份失败：" + msg, MessageCode: "alarm.backup.failed", MessageArgs: args})
 	}
 	if status.Config.Enabled && status.Node.BackupPool == "" {
 		conds = append(conds, AlarmCondition{Key: "backup-no-pool", Severity: "warn", Type: "无备份池", Resource: "backup", Value: "未配置",
-			Message: "定时备份已开启，但这台机器上没有备份池——给它加一个池，副本才有地方放"})
+			Message: "定时备份已开启，但这台机器上没有备份池——给它加一个池，副本才有地方放", MessageCode: "alarm.backup.no_pool",
+			MessageArgs: map[string]string{"value_code": "alarm.value.unconfigured"}})
 	}
 	return conds
 }
@@ -309,6 +369,13 @@ func systemImageReports(reports []domain.ImageHealthReport, images []domain.Imag
 	return kept
 }
 
+// healthClause 是一条体检明细。界面按 code 翻译，没有 code 的旧报告继续用 text。
+type healthClause struct {
+	Code string            `json:"code,omitempty"`
+	Args map[string]string `json:"args,omitempty"`
+	Text string            `json:"text"`
+}
+
 // imageAlarmConditions 在告警里写明体检查出的具体问题，操作者不必再打开镜像查看。
 func imageAlarmConditions(reports []domain.ImageHealthReport, names map[string]string) []AlarmCondition {
 	var conds []AlarmCondition
@@ -325,16 +392,24 @@ func imageAlarmConditions(reports []domain.ImageHealthReport, names map[string]s
 			name = r.ImageID
 		}
 		var problems []string
+		var clauses []healthClause
 		for _, item := range r.Items {
 			if item.Level == domain.HealthWarn || item.Level == domain.HealthBlock {
 				problems = append(problems, item.Detail)
+				clauses = append(clauses, healthClause{Code: item.DetailCode, Args: item.DetailArgs, Text: item.Detail})
 			}
 		}
 		msg := "镜像 " + name + " 体检未通过，请到镜像管理里查看体检明细"
+		code, args := "alarm.image.health", map[string]string{"name": name}
 		if len(problems) > 0 {
 			msg = fmt.Sprintf("镜像 %s 体检有 %d 项需要处理：%s", name, len(problems), strings.Join(problems, "；"))
+			args = map[string]string{"name": name, "count": fmt.Sprintf("%d", len(problems)), "problems": strings.Join(problems, "；")}
+			if raw, err := json.Marshal(clauses); err == nil {
+				args["clauses"] = string(raw)
+			}
+			code = "alarm.image.health_items"
 		}
-		conds = append(conds, AlarmCondition{Key: "image-health:" + r.ImageID, Severity: sev, Type: "镜像体检", Resource: name, Value: string(r.Level), Message: msg})
+		conds = append(conds, AlarmCondition{Key: "image-health:" + r.ImageID, Severity: sev, Type: "镜像体检", Resource: name, Value: string(r.Level), Message: msg, MessageCode: code, MessageArgs: args})
 	}
 	return conds
 }
@@ -363,6 +438,13 @@ func PeerPoolAlarmRule(list func(context.Context) (ClusterPoolsResult, error), s
 				c.Key += "@" + n.NodeID
 				c.Resource = n.IP + ":" + c.Resource
 				c.Message = "节点 " + n.IP + " " + c.Message
+				if c.MessageArgs == nil {
+					c.MessageArgs = map[string]string{}
+				}
+				c.MessageArgs["node"] = n.IP
+				if c.MessageCode != "" {
+					c.MessageCode += "_at_node"
+				}
 				conds = append(conds, c)
 			}
 		}
@@ -379,7 +461,7 @@ func PeerPoolAlarmRule(list func(context.Context) (ClusterPoolsResult, error), s
 			}
 			for _, suffix := range unread {
 				if strings.HasSuffix(a.AlarmKey, suffix) {
-					conds = append(conds, AlarmCondition{Key: a.AlarmKey, Severity: a.Severity, Type: a.Type, Resource: a.Resource, Threshold: a.Threshold, Value: a.Value, Message: a.Message})
+					conds = append(conds, AlarmCondition{Key: a.AlarmKey, Severity: a.Severity, Type: a.Type, Resource: a.Resource, Threshold: a.Threshold, Value: a.Value, Message: a.Message, MessageCode: a.MessageCode, MessageArgs: a.MessageArgs})
 					break
 				}
 			}
@@ -421,6 +503,12 @@ func PreservedCopyAlarmRule(list func(context.Context) (ClusterPreservedResult, 
 					Value:    fmt.Sprintf("%d 个还原点", copy.Points),
 					Message: fmt.Sprintf("节点 %s 保留了一份目录副本 %s（%d 个还原点，%s）：这些内容不在正在用的目录里，确认后删除该数据集可释放空间",
 						where, copy.Dataset, copy.Points, humanBytes(copy.Used)),
+					MessageCode: "alarm.preserved",
+					MessageArgs: map[string]string{
+						"node": where, "dataset": copy.Dataset,
+						"points": fmt.Sprintf("%d", copy.Points), "size": humanBytes(copy.Used),
+						"value_code": "alarm.value.points",
+					},
 				})
 			}
 		}
@@ -454,16 +542,26 @@ func ReplicationAlarmRule(status func(context.Context) (ops.ReplicationStatus, e
 				continue
 			}
 			value := fmt.Sprintf("%d 秒未同步", tg.LagSeconds)
+			valueCode := "alarm.replication.seconds"
 			if tg.LastOKAt == nil {
 				value = "从未同步成功"
+				valueCode = "alarm.replication.never"
 			}
 			msg := fmt.Sprintf("目录复制滞后：对端 %s %s", tg.Target, value)
+			code := "alarm.replication.lag"
+			args := map[string]string{"target": tg.Target, "value": value, "value_code": valueCode, "n": fmt.Sprintf("%d", tg.LagSeconds)}
+			if tg.LastOKAt == nil {
+				delete(args, "n")
+			}
 			if tg.LastError != "" {
 				msg += "，最近错误：" + tg.LastError
+				code = "alarm.replication.lag_error"
+				args["error"] = tg.LastError
 			}
 			out = append(out, AlarmCondition{
 				Key: "replication-lag-" + tg.Target, Severity: "warn", Type: "复制滞后",
 				Resource: tg.Target, Threshold: threshold.String(), Value: value, Message: msg,
+				MessageCode: code, MessageArgs: args,
 			})
 		}
 		return out, nil

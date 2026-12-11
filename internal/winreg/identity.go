@@ -13,14 +13,16 @@ import (
 	"strconv"
 	"strings"
 	"unicode/utf16"
+
+	"github.com/tianwei/diskless/internal/control/errs"
 )
 
 func ValidateHeader(b []byte) error {
 	if len(b) < 512 || string(b[:4]) != "regf" {
-		return fmt.Errorf("Windows注册表文件头无效")
+		return errs.Tag(fmt.Errorf("Windows注册表文件头无效"), "apiErr.cdd3bbd448", nil)
 	}
 	if binary.LittleEndian.Uint32(b[4:]) != binary.LittleEndian.Uint32(b[8:]) {
-		return fmt.Errorf("Windows注册表尚未提交，请先关闭客户机")
+		return errs.Tag(fmt.Errorf("Windows注册表尚未提交，请先关闭客户机"), "apiErr.6627a7b62d", nil)
 	}
 	var sum uint32
 	for i := 0; i < 508; i += 4 {
@@ -32,7 +34,7 @@ func ValidateHeader(b []byte) error {
 		sum = 0xfffffffe
 	}
 	if binary.LittleEndian.Uint32(b[508:]) != sum {
-		return fmt.Errorf("Windows注册表校验和错误")
+		return errs.Tag(fmt.Errorf("Windows注册表校验和错误"), "apiErr.ce71963b88", nil)
 	}
 	return nil
 }
@@ -48,7 +50,7 @@ var validClass = regexp.MustCompile(`^[0-9]{4}$`)
 func run(ctx context.Context, args ...string) (string, error) {
 	out, err := exec.CommandContext(ctx, "hivexregedit", args...).CombinedOutput()
 	if err != nil {
-		return "", fmt.Errorf("注册表工具失败：%w：%s", err, strings.TrimSpace(string(out)))
+		return "", errs.Tag(fmt.Errorf("注册表工具失败：%w：%s", err, strings.TrimSpace(string(out))), "apiErr.d371e7ea62", map[string]string{"a0": fmt.Sprintf("%s", err), "a1": fmt.Sprintf("%s", strings.TrimSpace(string(out)))})
 	}
 	return strings.ReplaceAll(string(out), "\r\n", "\n"), nil
 }
@@ -66,7 +68,7 @@ func controlSet(ctx context.Context, hive string) (string, error) {
 	} else if m := currentHex.FindStringSubmatch(raw); m != nil {
 		bytes := strings.Split(m[1], ",")
 		if len(bytes) != 4 {
-			return "", fmt.Errorf("Select.Current格式无效")
+			return "", errs.Tag(fmt.Errorf("Select.Current格式无效"), "apiErr.7221f4811b", nil)
 		}
 		for i, x := range bytes {
 			v, e := strconv.ParseUint(x, 16, 8)
@@ -76,10 +78,10 @@ func controlSet(ctx context.Context, hive string) (string, error) {
 			n |= v << uint(8*i)
 		}
 	} else {
-		return "", fmt.Errorf("注册表没有Select.Current")
+		return "", errs.Tag(fmt.Errorf("注册表没有Select.Current"), "apiErr.6758660b99", nil)
 	}
 	if err != nil || n < 1 || n > 999 {
-		return "", fmt.Errorf("Select.Current值无效")
+		return "", errs.Tag(fmt.Errorf("Select.Current值无效"), "apiErr.16b455fa48", nil)
 	}
 	return fmt.Sprintf("ControlSet%03d", n), nil
 }
@@ -103,10 +105,10 @@ func canonical(raw, root string) string {
 // CopyIdentity preserves every source value type and byte, updates one class pointer, and verifies before replacing SYSTEM.
 func CopyIdentity(ctx context.Context, hive, template, instance, classKey string) error {
 	if !validInstance.MatchString(template) || !validInstance.MatchString(instance) || !validClass.MatchString(classKey) {
-		return fmt.Errorf("启动网卡身份路径无效")
+		return errs.Tag(fmt.Errorf("启动网卡身份路径无效"), "apiErr.ad2b44c7a5", nil)
 	}
 	if template[:strings.LastIndex(template, "\\")] != instance[:strings.LastIndex(instance, "\\")] {
-		return fmt.Errorf("终端身份与机型模板硬件ID不一致")
+		return errs.Tag(fmt.Errorf("终端身份与机型模板硬件ID不一致"), "apiErr.3d51d47ca3", nil)
 	}
 	original, err := os.ReadFile(hive)
 	if err != nil {
@@ -166,14 +168,14 @@ func CopyIdentity(ctx context.Context, hive, template, instance, classKey string
 		return err
 	}
 	if canonical(source, prefix+"\\"+src) != canonical(copiedBack, prefix+"\\"+dst) {
-		return fmt.Errorf("设备实例复制后的类型或字节回读校验失败")
+		return errs.Tag(fmt.Errorf("设备实例复制后的类型或字节回读校验失败"), "apiErr.8b5a3019b2", nil)
 	}
 	class, err := export(ctx, name, cs+"\\Control\\Class\\{4d36e972-e325-11ce-bfc1-08002be10318}\\"+classKey)
 	if err != nil {
 		return err
 	}
 	if !strings.Contains(continuation.ReplaceAllString(class, ""), "\"DeviceInstanceID\"=hex(1):"+strings.Join(pointer, ",")) {
-		return fmt.Errorf("网卡类实例指向回读校验失败")
+		return errs.Tag(fmt.Errorf("网卡类实例指向回读校验失败"), "apiErr.c188633151", nil)
 	}
 	b, err := os.ReadFile(name)
 	if err != nil {
@@ -240,7 +242,7 @@ func DisableCrashDump(ctx context.Context, hive string) error {
 		return err
 	}
 	if !strings.Contains(continuation.ReplaceAllString(back, ""), "\"CrashDumpEnabled\"=dword:00000000") {
-		return fmt.Errorf("关闭崩溃转储后回读校验失败")
+		return errs.Tag(fmt.Errorf("关闭崩溃转储后回读校验失败"), "apiErr.5fa145d7ef", nil)
 	}
 	b, err := os.ReadFile(name)
 	if err != nil {
@@ -278,6 +280,12 @@ func crashDumpOff(ctx context.Context, hive string) bool {
 type HiveRecoveryError struct{ Reason string }
 
 func (e HiveRecoveryError) Error() string { return "注册表事务日志回放失败：" + e.Reason }
+
+func (e HiveRecoveryError) ErrorCode() string { return "errPhrase.hiveReplayFailed" }
+
+func (e HiveRecoveryError) ErrorArgs() map[string]string {
+	return map[string]string{"reason": e.Reason}
+}
 
 // checkRecovered 用 hivexregedit 读出 Select 与整个当前控制集，确认回放结果能被完整解析。
 var checkRecovered = func(ctx context.Context, hive string) error {

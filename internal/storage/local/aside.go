@@ -7,6 +7,7 @@ import (
 	"path"
 	"strings"
 
+	"github.com/tianwei/diskless/internal/control/errs"
 	"github.com/tianwei/diskless/internal/storage"
 )
 
@@ -16,7 +17,7 @@ func (a *Agent) DeleteAsideImage(ctx context.Context, imageID string, configIDs 
 	ids := append(append([]string{}, configIDs...), imageID)
 	for _, id := range ids {
 		if !identitySourcePart.MatchString(id) || id == "." || id == ".." || storage.Classify(id).Kind != storage.CarrierEntity || storage.ReservedCatalogueChild(id) {
-			return fmt.Errorf("旧副本清理对象无效，请核对镜像或配置：%s", id)
+			return errs.Tag(fmt.Errorf("旧副本清理对象无效，请核对镜像或配置：%s", id), "apiErr.3b71f9d2c4", map[string]string{"a0": fmt.Sprintf("%s", id)})
 		}
 	}
 	unlock, err := storage.HoldAsideCopies(ctx)
@@ -65,7 +66,7 @@ func (a *Agent) DeleteAsideImage(ctx context.Context, imageID string, configIDs 
 					continue
 				}
 				if storage.Classify(path.Base(dep)).Kind != storage.CarrierEntity {
-					return fmt.Errorf("请先关闭或结束使用旧副本的客户机/任务 %s，再删除镜像 %s", dep, imageID)
+					return errs.Tag(fmt.Errorf("请先关闭或结束使用旧副本的客户机/任务 %s，再删除镜像 %s", dep, imageID), "apiErr.30e71f0ccd", map[string]string{"a0": fmt.Sprintf("%s", dep), "a1": fmt.Sprintf("%s", imageID)})
 				}
 				protected[dataset] = true
 			}
@@ -99,7 +100,8 @@ func (a *Agent) DeleteAsideImage(ctx context.Context, imageID string, configIDs 
 					}
 				}
 				if child != "" {
-					lastErr = fmt.Errorf("请先核对旧副本中的派生数据 %s，未删除 %s", child, dataset)
+					lastErr = errs.Tag(fmt.Errorf("请先核对旧副本中的派生数据 %s，未删除 %s", child, dataset), "apiErr.8e113323b5", map[string]string{"a0": fmt.Sprintf("%s", child), "a1": fmt.Sprintf("%s", dataset)})
+
 					stuck = append(stuck, dataset)
 					continue
 				}
@@ -118,7 +120,7 @@ func (a *Agent) DeleteAsideImage(ctx context.Context, imageID string, configIDs 
 		if len(protected) > 0 {
 			preserved := root + "-diverged-" + strings.TrimPrefix(aside, root+"-rebuilding-")
 			if err := a.zfs.Rename(ctx, aside, preserved); err != nil {
-				failed = append(failed, fmt.Errorf("请先核对新镜像所在旧副本 %s，保留改名为 %s 失败：%w", aside, preserved, err))
+				failed = append(failed, errs.Tag(fmt.Errorf("请先核对新镜像所在旧副本 %s，保留改名为 %s 失败：%w", aside, preserved, err), "apiErr.a65b0f3d36", map[string]string{"a0": fmt.Sprintf("%s", aside), "a1": fmt.Sprintf("%s", preserved), "a2": fmt.Sprintf("%s", err)}))
 			}
 		}
 	}

@@ -354,9 +354,11 @@ func HealthSeverity(l HealthLevel) int {
 }
 
 type HealthCheckItem struct {
-	Name   string      `json:"name"`
-	Level  HealthLevel `json:"level"`
-	Detail string      `json:"detail"`
+	Name       string            `json:"name"`
+	Level      HealthLevel       `json:"level"`
+	Detail     string            `json:"detail"`
+	DetailCode string            `json:"detail_code,omitempty"`
+	DetailArgs map[string]string `json:"detail_args,omitempty"`
 }
 
 type ImageHealthReport struct {
@@ -516,6 +518,8 @@ type PoolStatus struct {
 	// 不能时 RaidzExpandNote 说明缺哪一半。只对 raidz 池询问。
 	RaidzExpandable bool
 	RaidzExpandNote string
+	RaidzExpandCode string
+	RaidzExpandArgs map[string]string
 }
 
 // PoolVdev 是池里的一个顶层组：镜像或 raidz 组，或单独成 vdev 的裸盘（Kind "disk"），
@@ -559,20 +563,33 @@ type ClientClone struct {
 }
 
 type Task struct {
-	ID         string
-	Type       TaskType
-	TargetRef  string
-	Status     TaskStatus
-	Progress   int
-	Message    string
-	Result     string
-	Error      string
+	ID        string
+	Type      TaskType
+	TargetRef string
+	Status    TaskStatus
+	Progress  int
+	Message   string
+	// MessageCode 和 MessageArgs 是进度句的翻译键和参数。旧任务留空，界面继续显示 Message。
+	MessageCode string
+	MessageArgs map[string]string
+	Result      string
+	Error       string
+	// ErrorCode 和 ErrorArgs 是失败原因的翻译键和参数。Error 仍是中文。
+	ErrorCode  string
+	ErrorArgs  map[string]string
 	CreatedAt  time.Time
 	FinishedAt *time.Time
 	// Node 是执行任务的节点地址，创建时记录；记录此字段之前的旧任务为空。
 	Node string `json:"Node,omitempty"`
 	// TargetName 是运维认识的 TargetRef 名称，列表时填充，从不落库。
 	TargetName string `json:"TargetName,omitempty"`
+}
+
+// Note 同时写下进度句和翻译键。没有参数时 args 传 nil。
+func (t *Task) Note(code, message string, args map[string]string) {
+	t.Message = message
+	t.MessageCode = code
+	t.MessageArgs = args
 }
 
 // RunsOnPoolNode 判断任务类型是否由池所在节点执行。池写入转发到那台并记在它的库里，其他地方只能问它才找得到。
@@ -678,16 +695,19 @@ type BackupState struct {
 
 // Alarm 是由告警 sweeper 对账的有状态健康告警。未关闭（active/acknowledged）时按 AlarmKey 去重，条件消失后自动恢复。
 type Alarm struct {
-	ID          string
-	AlarmKey    string
-	Severity    string // info | warn | error
-	Type        string
-	Source      string // pool | service | backup | image
-	Resource    string
-	Threshold   string
-	Value       string
-	Status      string // active | acknowledged | recovered
-	Message     string
+	ID        string
+	AlarmKey  string
+	Severity  string // info | warn | error
+	Type      string
+	Source    string // pool | service | backup | image
+	Resource  string
+	Threshold string
+	Value     string
+	Status    string // active | acknowledged | recovered
+	Message   string
+	// MessageCode 和 MessageArgs 是展示时的翻译键和参数。旧告警留空，界面继续显示 Message。
+	MessageCode string
+	MessageArgs map[string]string
 	CreatedAt   time.Time
 	UpdatedAt   time.Time
 	RecoveredAt *time.Time

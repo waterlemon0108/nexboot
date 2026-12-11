@@ -3,6 +3,7 @@ import userEvent from '@testing-library/user-event';
 import { render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, expect, it, vi } from 'vitest';
 import { api } from '../../lib/api.js';
+import i18n from '../../i18n.js';
 import { StoreProvider, useStore } from '../store.jsx';
 import { ConfirmProvider } from '../overlay.jsx';
 import { PageTasks } from './tasks.jsx';
@@ -126,6 +127,50 @@ it('任务列表有服务器一列，读不到的节点要说出来', async () =
   expect(row('3').querySelectorAll('td')[3].textContent).toBe('—'); // 记录节点之前的旧任务
   expect(screen.queryByText(/上执行/)).toBeNull();
   expect(screen.getByText(/192\.168\.10\.9 读不到，它上面的任务没有列出/)).toBeTruthy();
+});
+
+it('服务器列和执行中跟着语言走', async () => {
+  await i18n.changeLanguage('en');
+  stubApi([]);
+  renderPage();
+  expect(await screen.findByRole('columnheader', { name: 'Server' })).toBeTruthy();
+  expect(screen.queryByRole('columnheader', { name: '服务器' })).toBeNull();
+  expect(screen.getByText('Running')).toBeTruthy();
+  expect(screen.queryByText('执行中')).toBeNull();
+});
+
+it('任务进度按当前语言显示，没有代码的旧句子保持原文', async () => {
+  await i18n.changeLanguage('en');
+  stubApi([
+    { ID: 'task-1', Type: 'import_image', Status: 'running', Progress: 40, Message: '写入数据库', MessageCode: 'taskMsg.import.writeDB', CreatedAt: new Date().toISOString() },
+    { ID: 'task-2', Type: 'export_image', Status: 'running', Progress: 10, Message: '正在打包', CreatedAt: new Date().toISOString() },
+  ]);
+  renderPage();
+  expect(await screen.findAllByText('Writing the database')).toHaveLength(2);
+  expect(screen.getAllByText('正在打包')).toHaveLength(2);
+  expect(screen.queryByText('写入数据库')).toBeNull();
+});
+
+it('成功完成的适配任务在详情里显示最终结果而非保存中旧进度', async () => {
+  await i18n.changeLanguage('en');
+  const finished = new Date().toISOString();
+  stubApi([
+    {
+      ID: 'task-model_adapt-9',
+      Type: 'model_adapt',
+      Status: 'success',
+      Progress: 100,
+      Message: '机型适配成功，已设为当前还原点',
+      MessageCode: 'taskMsg.adapt.done',
+      Result: '机型适配成功，已设为当前还原点',
+      CreatedAt: finished,
+      FinishedAt: finished,
+    },
+  ]);
+  renderPage();
+  await userEvent.click(await screen.findByText('9'));
+  expect(await screen.findAllByText('Hardware model adaptation succeeded and is now the current restore point')).toHaveLength(3);
+  expect(screen.queryByText(/机型适配成功/)).toBeNull();
 });
 
 it('任务对象显示名称，数据集 ID 留在悬浮提示里', async () => {

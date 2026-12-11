@@ -25,9 +25,11 @@ const (
 )
 
 type ConsistencyIssue struct {
-	Kind   string `json:"kind"`
-	Ref    string `json:"ref"`
-	Detail string `json:"detail"`
+	Kind       string            `json:"kind"`
+	Ref        string            `json:"ref"`
+	Detail     string            `json:"detail"`
+	DetailCode string            `json:"detail_code,omitempty"`
+	DetailArgs map[string]string `json:"detail_args,omitempty"`
 	// Label 是 missing_dataset 对应的镜像或配置名称。
 	Label string `json:"-"`
 }
@@ -127,7 +129,9 @@ func (s ReconcileService) check(ctx context.Context, skipImports bool) (Consiste
 		if !datasets[img.ID] && !busy(img.ID) {
 			issues = append(issues, ConsistencyIssue{
 				Kind: IssueMissingDataset, Ref: img.ID, Label: "镜像「" + img.Name + "」",
-				Detail: fmt.Sprintf("镜像「%s」的数据集不存在，该镜像已无法使用", img.Name),
+				Detail:     fmt.Sprintf("镜像「%s」的数据集不存在，该镜像已无法使用", img.Name),
+				DetailCode: "alarm.consistency.missing_image",
+				DetailArgs: map[string]string{"name": img.Name},
 			})
 		}
 		for _, cr := range ir.configs {
@@ -136,7 +140,9 @@ func (s ReconcileService) check(ctx context.Context, skipImports bool) (Consiste
 			if !datasets[cfg.ID] && !busy(cfg.ID) {
 				issues = append(issues, ConsistencyIssue{
 					Kind: IssueMissingDataset, Ref: cfg.ID, Label: "配置「" + cfg.Name + "」",
-					Detail: fmt.Sprintf("配置「%s」的数据集不存在，客户机无法从它开机", cfg.Name),
+					Detail:     fmt.Sprintf("配置「%s」的数据集不存在，客户机无法从它开机", cfg.Name),
+					DetailCode: "alarm.consistency.missing_config",
+					DetailArgs: map[string]string{"name": cfg.Name},
 				})
 			}
 			for _, red := range cr.reductions {
@@ -145,7 +151,9 @@ func (s ReconcileService) check(ctx context.Context, skipImports bool) (Consiste
 				if !snapshots[snap] && !busy(snap) {
 					issues = append(issues, ConsistencyIssue{
 						Kind: IssueMissingSnapshot, Ref: red.ID,
-						Detail: fmt.Sprintf("配置「%s」的还原点 %s 快照不存在，用它开机会失败", cfg.Name, red.Name),
+						Detail:     fmt.Sprintf("配置「%s」的还原点 %s 快照不存在，用它开机会失败", cfg.Name, red.Name),
+						DetailCode: "alarm.consistency.missing_point",
+						DetailArgs: map[string]string{"name": cfg.Name, "point": red.Name},
 					})
 				}
 			}
@@ -160,7 +168,9 @@ func (s ReconcileService) check(ctx context.Context, skipImports bool) (Consiste
 		orphanDatasets[dataset] = true
 		issues = append(issues, ConsistencyIssue{
 			Kind: IssueOrphanDataset, Ref: dataset,
-			Detail: fmt.Sprintf("数据集 %s 不属于任何镜像或配置，占用空间且可能阻塞删除", dataset),
+			Detail:     fmt.Sprintf("数据集 %s 不属于任何镜像或配置，占用空间且可能阻塞删除", dataset),
+			DetailCode: "alarm.consistency.orphan_dataset",
+			DetailArgs: map[string]string{"name": dataset},
 		})
 	}
 
@@ -177,7 +187,9 @@ func (s ReconcileService) check(ctx context.Context, skipImports bool) (Consiste
 		}
 		issues = append(issues, ConsistencyIssue{
 			Kind: IssueOrphanSnapshot, Ref: snapshot,
-			Detail: fmt.Sprintf("快照 %s 不属于任何还原点，占用空间，并可能挡住该配置的删除或合并", snapshot),
+			Detail:     fmt.Sprintf("快照 %s 不属于任何还原点，占用空间，并可能挡住该配置的删除或合并", snapshot),
+			DetailCode: "alarm.consistency.orphan_snapshot",
+			DetailArgs: map[string]string{"name": snapshot},
 		})
 	}
 

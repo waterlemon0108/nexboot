@@ -46,9 +46,11 @@ func claimImages(ctx context.Context, st store.Store, typ domain.TaskType, image
 	defer imagesInUse.Unlock()
 	for _, id := range ids {
 		if running, busy := imagesInUse.held[id]; busy {
-			return nil, errs.Conflict(fmt.Sprintf("镜像 %s 正在%s，请等该任务完成后再操作", imageLabel(ctx, st, id), taskLabel(running.typ)))
+			label := imageLabel(ctx, st, id)
+			return nil, errs.Tag(errs.Conflict(fmt.Sprintf("镜像 %s 正在%s，请等该任务完成后再操作", label, taskLabel(running.typ))), "apiErr.f30908e694", map[string]string{"a0": label, "a1": taskLabel(running.typ), "a1_code": "errPhrase.task." + string(running.typ)})
 		}
 	}
+
 	// 与准备期 claim 的释放串行，避免用旧快照漏掉刚持久化的适配会话。
 	active, err := st.PESessions().ListActive(ctx)
 	if err != nil {
@@ -64,7 +66,7 @@ func claimImages(ctx context.Context, st store.Store, typ domain.TaskType, image
 		}
 		for _, id := range ids {
 			if cfg.ImageID == id {
-				return nil, errs.Conflict(fmt.Sprintf("配置「%s」正在机型适配，请等客户机「%s」完成", cfg.Name, session.MAC))
+				return nil, errs.Tag(errs.Conflict(fmt.Sprintf("配置「%s」正在机型适配，请等客户机「%s」完成", cfg.Name, session.MAC)), "apiErr.ffc9e0dae5", map[string]string{"a0": fmt.Sprintf("%s", cfg.Name), "a1": fmt.Sprintf("%s", session.MAC)})
 			}
 		}
 	}
@@ -110,7 +112,7 @@ func refuseSuperDuringConfigChange(ctx context.Context, st store.Store, configID
 		switch operation.typ {
 		case domain.TaskTypeCreateReduction, taskTypeApplyReduction, domain.TaskTypeDeleteReduction,
 			domain.TaskTypeMergeReduction, domain.TaskTypeDeleteConfig, domain.TaskTypeMergeConfig, taskTypeDeleteImage:
-			return errs.Conflict(fmt.Sprintf("配置「%s」正在%s，请等任务完成后再启用超管模式", cfg.Name, taskLabel(operation.typ)))
+			return errs.Tag(errs.Conflict(fmt.Sprintf("配置「%s」正在%s，请等任务完成后再启用超管模式", cfg.Name, taskLabel(operation.typ))), "apiErr.4805d5f715", map[string]string{"a0": cfg.Name, "a1": taskLabel(operation.typ), "a1_code": "errPhrase.task." + string(operation.typ)})
 		}
 	}
 	return nil
@@ -156,11 +158,11 @@ func claimImageName(name, verb string) (*imageClaim, error) {
 	pendingImages.Lock()
 	if p, busy := pendingImages.byName[name]; busy {
 		pendingImages.Unlock()
-		return nil, errs.Conflict(fmt.Sprintf("镜像「%s」正在%s，请等它完成", p.name, p.verb))
+		return nil, errs.Tag(errs.Conflict(fmt.Sprintf("镜像「%s」正在%s，请等它完成", p.name, p.verb)), "apiErr.c551dba7f3", map[string]string{"a0": p.name, "a1": p.verb, "a1_code": verbPhraseCode(p.verb)})
 	}
 	if p, busy := pendingImages.byID[id]; busy {
 		pendingImages.Unlock()
-		return nil, errs.Conflict(fmt.Sprintf("请等镜像「%s」%s完成再提交「%s」：两个名字在存储池里会落到同一个名字 %s", p.name, p.verb, name, id))
+		return nil, errs.Tag(errs.Conflict(fmt.Sprintf("请等镜像「%s」%s完成再提交「%s」：两个名字在存储池里会落到同一个名字 %s", p.name, p.verb, name, id)), "apiErr.2c29625184", map[string]string{"a0": p.name, "a1": p.verb, "a1_code": verbPhraseCode(p.verb), "a2": name, "a3": id})
 	}
 	p := pendingImage{name: name, verb: verb}
 	pendingImages.byName[name], pendingImages.byID[id] = p, p
@@ -208,7 +210,56 @@ func exportRefusal(ctx context.Context, st store.Store, imageID, action string) 
 	if !busy {
 		return nil
 	}
-	return errs.Conflict(fmt.Sprintf("镜像「%s」正在导出，请等导出结束再%s", imageLabel(ctx, st, imageID), action))
+	label := imageLabel(ctx, st, imageID)
+	return errs.Tag(errs.Conflict(fmt.Sprintf("镜像「%s」正在导出，请等导出结束再%s", label, action)), "apiErr.9dde38f2c9", map[string]string{"a0": label, "a1": action, "a1_code": actionPhraseCode(action)})
+}
+
+func verbPhraseCode(verb string) string {
+	switch verb {
+	case "导入":
+		return "errPhrase.verb.import"
+	case "新建":
+		return "errPhrase.verb.create"
+	case "另存为":
+		return "errPhrase.verb.saveAs"
+	default:
+		return ""
+	}
+}
+
+func actionPhraseCode(action string) string {
+	switch action {
+	case "删除":
+		return "errPhrase.act.delete"
+	case "合并配置":
+		return "errPhrase.act.mergeConfig"
+	case "覆盖原镜像":
+		return "errPhrase.act.overwriteImage"
+	case "新建还原点":
+		return "errPhrase.act.createPoint"
+	case "删除还原点":
+		return "errPhrase.act.deletePoint"
+	case "合并还原点":
+		return "errPhrase.act.mergePoint"
+	case "删除配置":
+		return "errPhrase.act.deleteConfig"
+	case "添加数据盘":
+		return "errPhrase.act.addDataDisk"
+	case "删除数据盘":
+		return "errPhrase.act.removeDataDisk"
+	case "修改分组":
+		return "errPhrase.act.editGroup"
+	case "删除分组":
+		return "errPhrase.act.deleteGroup"
+	case "移动客户机到其他分组":
+		return "errPhrase.act.moveClient"
+	case "修改 MAC":
+		return "errPhrase.act.changeMac"
+	case "删除客户机":
+		return "errPhrase.act.deleteClient"
+	default:
+		return ""
+	}
 }
 
 func uniqueSorted(ids []string) []string {

@@ -12,6 +12,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/tianwei/diskless/internal/control/errs"
 	"github.com/tianwei/diskless/internal/domain"
 	"github.com/tianwei/diskless/internal/driverinf"
 )
@@ -150,7 +151,7 @@ func stageWIMNetworkDrivers(ctx context.Context, wim string, index int, hwid, de
 		return nil
 	})
 	if err != nil {
-		return false, fmt.Errorf("读取 Windows ISO 网卡驱动元数据失败，请检查 ISO 和服务器存储：%w", err)
+		return false, errs.Tag(fmt.Errorf("读取 Windows ISO 网卡驱动元数据失败，请检查 ISO 和服务器存储：%w", err), "apiErr.83c0b171b1", map[string]string{"a0": fmt.Sprintf("%s", err)})
 	}
 	if len(packages) == 0 {
 		return false, nil
@@ -170,11 +171,11 @@ func stageWIMNetworkDrivers(ctx context.Context, wim string, index int, hwid, de
 	}
 	for _, path := range paths {
 		if err := os.Rename(filepath.Join(raw, filepath.FromSlash(path)), filepath.Join(dest, filepath.Base(path))); err != nil {
-			return false, fmt.Errorf("整理 Windows ISO 网卡驱动包失败：%w", err)
+			return false, errs.Tag(fmt.Errorf("整理 Windows ISO 网卡驱动包失败：%w", err), "apiErr.6207cda9b3", map[string]string{"a0": fmt.Sprintf("%s", err)})
 		}
 	}
 	if !completeDriverDirectory(dest) {
-		return false, fmt.Errorf("Windows ISO 中匹配网卡「%s」的驱动包缺少 INF 或 SYS，请检查 ISO 完整性并重新选择完整的安装文件", hwid)
+		return false, errs.Tag(fmt.Errorf("Windows ISO 中匹配网卡「%s」的驱动包缺少 INF 或 SYS，请检查 ISO 完整性并重新选择完整的安装文件", hwid), "apiErr.6332e6badc", map[string]string{"a0": fmt.Sprintf("%s", hwid)})
 	}
 	err = filepath.WalkDir(dest, func(path string, d fs.DirEntry, err error) error {
 		if err != nil {
@@ -188,7 +189,7 @@ func stageWIMNetworkDrivers(ctx context.Context, wim string, index int, hwid, de
 			return err
 		}
 		if !d.Type().IsRegular() || strings.ContainsAny(rel, "\r\n|\"") {
-			return fmt.Errorf("Windows ISO 网卡驱动包文件路径无效：%s", rel)
+			return errs.Tag(fmt.Errorf("Windows ISO 网卡驱动包文件路径无效：%s", rel), "apiErr.8355f2d097", map[string]string{"a0": fmt.Sprintf("%s", rel)})
 		}
 		return nil
 	})
@@ -204,9 +205,9 @@ func extractWIMDriverPaths(ctx context.Context, wim string, index int, dest stri
 	cmd.Stderr = &stderr
 	if err := cmd.Run(); err != nil {
 		if errors.Is(err, exec.ErrNotFound) {
-			return fmt.Errorf("请在镜像所在服务器安装 wimtools 后重试：找不到 wimlib-imagex")
+			return errs.Tag(fmt.Errorf("请在镜像所在服务器安装 wimtools 后重试：找不到 wimlib-imagex"), "apiErr.72df46d4b4", nil)
 		}
-		return fmt.Errorf("读取 Windows ISO 第 %d 个版本的网卡驱动失败，请检查 ISO 完整性和服务器存储后重试：%w；%s", index, err, strings.TrimSpace(string(stderr)))
+		return errs.Tag(fmt.Errorf("读取 Windows ISO 第 %d 个版本的网卡驱动失败，请检查 ISO 完整性和服务器存储后重试：%w；%s", index, err, strings.TrimSpace(string(stderr))), "apiErr.16306451b5", map[string]string{"a0": fmt.Sprintf("%d", index), "a1": fmt.Sprintf("%s", err), "a2": fmt.Sprintf("%s", strings.TrimSpace(string(stderr)))})
 	}
 	return nil
 }

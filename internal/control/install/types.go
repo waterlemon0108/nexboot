@@ -14,11 +14,13 @@ import (
 )
 
 type Edition struct {
-	Index    int    `json:"index"`
-	Name     string `json:"name"`
-	Build    int    `json:"build"`
-	Revision int    `json:"revision"`
-	Warning  string `json:"warning,omitempty"`
+	Index       int               `json:"index"`
+	Name        string            `json:"name"`
+	Build       int               `json:"build"`
+	Revision    int               `json:"revision"`
+	Warning     string            `json:"warning,omitempty"`
+	WarningCode string            `json:"warning_code,omitempty"`
+	WarningArgs map[string]string `json:"warning_args,omitempty"`
 	// Language 是该版本的默认语言（如 zh-CN），首次初始化据此跳过地区、键盘页。
 	Language string `json:"language,omitempty"`
 	// Core 是 Windows Server Core（无图形界面），向导里标出来避免误选。
@@ -70,37 +72,42 @@ type StartResult struct {
 	ImageID   string `json:"image_id"`
 }
 type Report struct {
-	Attempt  int    `json:"attempt"`
-	Phase    string `json:"phase"`
-	BootID   string `json:"boot_id"`
-	Progress int    `json:"progress"`
-	Message  string `json:"message"`
+	Attempt     int    `json:"attempt"`
+	Phase       string `json:"phase"`
+	BootID      string `json:"boot_id"`
+	Progress    int    `json:"progress"`
+	Message     string `json:"message"`
+	MessageCode string `json:"message_code"`
 }
 type View struct {
-	ID           string        `json:"id"`
-	TaskID       string        `json:"task_id"`
-	ImageID      string        `json:"image_id"`
-	Name         string        `json:"name"`
-	MAC          string        `json:"mac"`
-	IP           string        `json:"ip"`
-	SourcePath   string        `json:"source_path"`
-	SourceSHA256 string        `json:"source_sha256"`
-	EditionIndex int           `json:"edition_index"`
-	PoolID       string        `json:"pool_id"`
-	SizeGiB      int64         `json:"size_gib"`
-	Netmask      string        `json:"netmask"`
-	Gateway      string        `json:"gateway"`
-	DNS1         string        `json:"dns1"`
-	Username     string        `json:"username"`
-	OSType       domain.OSType `json:"os_type"`
-	Distribution string        `json:"distribution"`
-	Version      string        `json:"version"`
-	Phase        string        `json:"phase"`
-	Progress     int           `json:"progress"`
-	Message      string        `json:"message"`
-	Error        string        `json:"error"`
-	CreatedAt    time.Time     `json:"created_at"`
-	UpdatedAt    time.Time     `json:"updated_at"`
+	ID           string            `json:"id"`
+	TaskID       string            `json:"task_id"`
+	ImageID      string            `json:"image_id"`
+	Name         string            `json:"name"`
+	MAC          string            `json:"mac"`
+	IP           string            `json:"ip"`
+	SourcePath   string            `json:"source_path"`
+	SourceSHA256 string            `json:"source_sha256"`
+	EditionIndex int               `json:"edition_index"`
+	PoolID       string            `json:"pool_id"`
+	SizeGiB      int64             `json:"size_gib"`
+	Netmask      string            `json:"netmask"`
+	Gateway      string            `json:"gateway"`
+	DNS1         string            `json:"dns1"`
+	Username     string            `json:"username"`
+	OSType       domain.OSType     `json:"os_type"`
+	Distribution string            `json:"distribution"`
+	Version      string            `json:"version"`
+	Phase        string            `json:"phase"`
+	Progress     int               `json:"progress"`
+	Message      string            `json:"message"`
+	MessageCode  string            `json:"message_code"`
+	MessageArgs  map[string]string `json:"message_args"`
+	Error        string            `json:"error"`
+	ErrorCode    string            `json:"error_code,omitempty"`
+	ErrorArgs    map[string]string `json:"error_args,omitempty"`
+	CreatedAt    time.Time         `json:"created_at"`
+	UpdatedAt    time.Time         `json:"updated_at"`
 }
 type ListResult struct {
 	Items []View `json:"items"`
@@ -139,7 +146,7 @@ func view(s domain.InstallSession) View {
 		SourcePath: s.SourcePath, SourceSHA256: s.SourceSHA256, EditionIndex: s.EditionIndex, PoolID: s.PoolID, SizeGiB: s.SizeBytes >> 30,
 		Netmask: s.Netmask, Gateway: s.Gateway, DNS1: s.DNS1, Username: s.Username,
 		OSType: s.OSType, Distribution: s.Distribution, Version: s.Version, Phase: s.Phase, Progress: s.Progress,
-		Message: s.Message, Error: s.Error, CreatedAt: s.CreatedAt, UpdatedAt: s.UpdatedAt,
+		Message: s.Message, MessageCode: s.MessageCode, MessageArgs: s.MessageArgs, Error: s.Error, ErrorCode: s.ErrorCode, ErrorArgs: s.ErrorArgs, CreatedAt: s.CreatedAt, UpdatedAt: s.UpdatedAt,
 	}
 }
 func (s *Service) now() time.Time {

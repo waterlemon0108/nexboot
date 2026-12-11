@@ -21,17 +21,17 @@ import (
 )
 
 var (
-	ErrTerminalMACExists     = errs.Conflict("终端 MAC 已存在")
-	ErrTerminalIPExists      = errs.Conflict("终端 IP 已存在")
-	ErrTerminalInvalidMAC    = errs.Invalid("终端 MAC 无效")
-	ErrTerminalInvalidIP     = errs.Invalid("终端 IP 无效")
-	ErrTerminalGroupFull     = errs.Conflict("分组终端数已满")
-	ErrTerminalInvalidState  = errs.Invalid("终端状态无效")
-	ErrTerminalNoAvailableIP = errs.Conflict("分组内没有可用 IP")
-	ErrTerminalMoveRequired  = errs.Invalid("必须选择终端与目标分组")
-	ErrTerminalSuperConflict = errs.Conflict("该配置已启用超管机")
-	ErrTerminalSuperRequired = errs.Conflict("该终端不是超管机")
-	ErrTerminalOfflineNeeded = errs.Conflict("终端必须处于离线状态")
+	ErrTerminalMACExists     = errs.Tag(errs.Conflict("终端 MAC 已存在"), "apiErr.38410cdf31", nil)
+	ErrTerminalIPExists      = errs.Tag(errs.Conflict("终端 IP 已存在"), "apiErr.d93d0399e1", nil)
+	ErrTerminalInvalidMAC    = errs.Tag(errs.Invalid("终端 MAC 无效"), "apiErr.fda5eabcad", nil)
+	ErrTerminalInvalidIP     = errs.Tag(errs.Invalid("终端 IP 无效"), "apiErr.4fedeb4ab8", nil)
+	ErrTerminalGroupFull     = errs.Tag(errs.Conflict("分组终端数已满"), "apiErr.cb779a4aae", nil)
+	ErrTerminalInvalidState  = errs.Tag(errs.Invalid("终端状态无效"), "apiErr.e31b32a903", nil)
+	ErrTerminalNoAvailableIP = errs.Tag(errs.Conflict("分组内没有可用 IP"), "apiErr.e0e5cef71a", nil)
+	ErrTerminalMoveRequired  = errs.Tag(errs.Invalid("必须选择终端与目标分组"), "apiErr.213b091d19", nil)
+	ErrTerminalSuperConflict = errs.Tag(errs.Conflict("该配置已启用超管机"), "apiErr.670a5c9fa4", nil)
+	ErrTerminalSuperRequired = errs.Tag(errs.Conflict("该终端不是超管机"), "apiErr.32c84e6c74", nil)
+	ErrTerminalOfflineNeeded = errs.Tag(errs.Conflict("终端必须处于离线状态"), "apiErr.e18c54694b", nil)
 )
 
 var terminalAllocMu sync.Mutex
@@ -141,6 +141,21 @@ func (e TerminalSuperConflict) Error() string {
 		return fmt.Sprintf("配置 %s 已有超管机 %s（%s）在用；先让它停机存盘或取消超管，再设置这台", e.ConfigID, e.TerminalID, e.MAC)
 	}
 	return ErrTerminalSuperConflict.Error()
+}
+
+func (e TerminalSuperConflict) ErrorCode() string {
+	if e.MAC != "" {
+		return "termErr.superConflict"
+	}
+	code, _ := errs.Code(ErrTerminalSuperConflict)
+	return code
+}
+
+func (e TerminalSuperConflict) ErrorArgs() map[string]string {
+	if e.MAC != "" {
+		return map[string]string{"config": e.ConfigID, "terminal": e.TerminalID, "mac": e.MAC}
+	}
+	return nil
 }
 
 func (e TerminalSuperConflict) Is(target error) bool {
@@ -261,11 +276,12 @@ func (s TerminalService) Update(ctx context.Context, id string, req TerminalRequ
 }
 
 func (s TerminalService) prepareIdentityCleanup(ctx context.Context, terminal domain.Terminal, operation string) error {
+	opCode := actionPhraseCode(operation)
 	if terminal.State == domain.TerminalStateOnline {
-		return errs.Conflict(fmt.Sprintf("请先关闭客户机「%s」（%s），再%s", terminal.Name, terminal.MAC, operation))
+		return errs.Tag(errs.Conflict(fmt.Sprintf("请先关闭客户机「%s」（%s），再%s", terminal.Name, terminal.MAC, operation)), "apiErr.08657de2fd", map[string]string{"a0": terminal.Name, "a1": terminal.MAC, "a2": operation, "a2_code": opCode})
 	}
 	if session, err := s.Store.PESessions().ActiveByTerminal(ctx, terminal.ID); err == nil {
-		return errs.Conflict(fmt.Sprintf("请先完成客户机「%s」（%s）的 WinPE 任务「%s」，再%s", terminal.Name, terminal.MAC, session.TaskID, operation))
+		return errs.Tag(errs.Conflict(fmt.Sprintf("请先完成客户机「%s」（%s）的 WinPE 任务「%s」，再%s", terminal.Name, terminal.MAC, session.TaskID, operation)), "apiErr.ffee0fbfe4", map[string]string{"a0": terminal.Name, "a1": terminal.MAC, "a2": session.TaskID, "a3": operation, "a3_code": opCode})
 	} else if !errs.IsNotFound(err) {
 		return err
 	}
@@ -276,11 +292,24 @@ func (s TerminalService) prepareIdentityCleanup(ctx context.Context, terminal do
 	if err != nil {
 		return err
 	}
-	refusal := func(node, cause string) error {
+	refusal := func(node, cause, causeCode string, causeErr error) error {
+		nodeCode := ""
 		if node == "" {
 			node = "本机"
+			nodeCode = "errPhrase.thisNode"
 		}
-		return errs.Conflict(fmt.Sprintf("请先确认客户机「%s」（%s）在节点「%s」的旧身份层已清理，再%s：%s", terminal.Name, terminal.MAC, node, operation, cause))
+		args := map[string]string{
+			"a0": terminal.Name, "a1": terminal.MAC,
+			"a2": node, "a2_code": nodeCode,
+			"a3": operation, "a3_code": opCode,
+			"a4": cause,
+		}
+		if causeCode != "" {
+			args["a4_code"] = causeCode
+		} else if causeErr != nil {
+			zfs.EmbedFailure(args, "a4", causeErr)
+		}
+		return errs.Tag(errs.Conflict(fmt.Sprintf("请先确认客户机「%s」（%s）在节点「%s」的旧身份层已清理，再%s：%s", terminal.Name, terminal.MAC, node, operation, args["a4"])), "apiErr.c1b11528c0", args)
 	}
 	hosts := s.hosts(ctx)
 	if s.Place != nil {
@@ -294,20 +323,20 @@ func (s TerminalService) prepareIdentityCleanup(ctx context.Context, terminal do
 		}
 		for _, node := range servers {
 			if node.Role != domain.ServerRoleControl && !available[node.ID] {
-				return refusal(node.ID, "该存储节点未在线，无法确认旧身份层")
+				return refusal(node.ID, "该存储节点未在线，无法确认旧身份层", "errPhrase.idOffline", nil)
 			}
 		}
 		if identity.LayerServerID != "" && !available[identity.LayerServerID] {
-			return refusal(identity.LayerServerID, "原身份层节点无法访问，请恢复该节点后重试")
+			return refusal(identity.LayerServerID, "原身份层节点无法访问，请恢复该节点后重试", "errPhrase.idUnreachable", nil)
 		}
 	}
 	for _, h := range hosts {
 		host, ok := h.Agent.(storage.IdentityHostAgent)
 		if !ok {
-			return refusal(h.ServerID, "该节点不支持身份层清理")
+			return refusal(h.ServerID, "该节点不支持身份层清理", "errPhrase.idUnsupported", nil)
 		}
 		if err := host.DeleteIdentityLayer(ctx, terminal.MAC); err != nil {
-			return refusal(h.ServerID, zfs.OperatorMessage(err))
+			return refusal(h.ServerID, "", "", err)
 		}
 	}
 	return nil
@@ -352,6 +381,16 @@ func (e TerminalRunningAddressChange) Error() string {
 	return fmt.Sprintf("%s 正在运行，不能改它的 IP 或分组：地址会在租约续期时变，届时这台机器会掉线重启。请先关机再改", who)
 }
 
+func (e TerminalRunningAddressChange) ErrorCode() string { return "termErr.runningAddressChange" }
+
+func (e TerminalRunningAddressChange) ErrorArgs() map[string]string {
+	who := e.Name
+	if who == "" {
+		who = e.MAC
+	}
+	return map[string]string{"who": who}
+}
+
 func (e TerminalRunningAddressChange) Is(target error) bool { return target == errs.ErrConflict }
 
 // TerminalRunningSuperChange 拒绝在运行中的机器上切换超管。超管标志下次开机才生效，运行中切换会让
@@ -372,6 +411,21 @@ func (e TerminalRunningSuperChange) Error() string {
 		return fmt.Sprintf("%s 运行中，请先关机再设为超管", who)
 	}
 	return fmt.Sprintf("%s 运行中，请先关机再取消超管", who)
+}
+
+func (e TerminalRunningSuperChange) ErrorCode() string {
+	if e.Enable {
+		return "termErr.runningSuperEnable"
+	}
+	return "termErr.runningSuperDisable"
+}
+
+func (e TerminalRunningSuperChange) ErrorArgs() map[string]string {
+	who := e.Name
+	if who == "" {
+		who = e.MAC
+	}
+	return map[string]string{"who": who}
 }
 
 func (e TerminalRunningSuperChange) Is(target error) bool { return target == errs.ErrConflict }
@@ -901,10 +955,10 @@ func (s TerminalService) resolveSuperStopDisks(ctx context.Context, group domain
 		}
 		disk, ok := diskByID[req.DiskID]
 		if !ok {
-			return nil, errs.Invalid("分组 " + group.Name + " 没有数据盘 " + req.DiskID + "，请刷新后重试")
+			return nil, errs.Tag(errs.Invalid("分组 "+group.Name+" 没有数据盘 "+req.DiskID+"，请刷新后重试"), "apiErr.2ca2c5b0fc", map[string]string{"a0": fmt.Sprintf("%s", group.Name), "a1": fmt.Sprintf("%s", req.DiskID)})
 		}
 		if seen[disk.ID] {
-			return nil, errs.Invalid("数据盘 " + disk.MountTarget + " 重复")
+			return nil, errs.Tag(errs.Invalid("数据盘 "+disk.MountTarget+" 重复"), "apiErr.8caebb904e", map[string]string{"a0": fmt.Sprintf("%s", disk.MountTarget)})
 		}
 		seen[disk.ID] = true
 		cfg, err := s.Store.Configs().Get(ctx, disk.ConfigID)
@@ -917,7 +971,9 @@ func (s TerminalService) resolveSuperStopDisks(ctx context.Context, group domain
 		}
 		displayName, name, err := validateReductionName(req.ReductionName, reductions)
 		if err != nil {
-			return nil, fmt.Errorf("数据盘 %s：%w", disk.MountTarget, err)
+			args := map[string]string{"a0": disk.MountTarget}
+			errs.EmbedArg(args, "a1", err)
+			return nil, errs.Tag(fmt.Errorf("数据盘 %s：%w", disk.MountTarget, err), "apiErr.f05bd3e804", args)
 		}
 		resolved = append(resolved, superStopDisk{disk: disk, config: cfg, lun: lunByDisk[disk.ID], name: name, displayName: displayName})
 	}
@@ -939,10 +995,13 @@ func (s TerminalService) executeStopSuper(ctx context.Context, task domain.Task,
 		// 去掉存储层的包装前缀，只给出中文原因和处理办法。
 		var unsafe storage.SuperHiveUnsafe
 		if errors.As(err, &unsafe) {
-			return SuperStopResult{}, errs.Invalid(fmt.Sprintf("超管机 %s 保存失败：%s", terminal.MAC, unsafe.Error()))
+			args := map[string]string{"a0": fmt.Sprintf("%s", terminal.MAC)}
+			errs.EmbedArg(args, "a1", unsafe)
+			return SuperStopResult{}, errs.Tag(errs.Invalid(fmt.Sprintf("超管机 %s 保存失败：%s", terminal.MAC, unsafe.Error())), "apiErr.1e53e75168", args)
 		}
 		return SuperStopResult{}, err
 	}
+
 	// 存还原点不改超管状态：机器仍是超管机，开机可接着装；结束编辑走「取消超管」，那里会连盘一起丢弃。
 	// 因此在取消超管前，它仍占着这些配置：别人不能在同配置开超管，镜像页也不能直接给这些配置建还原点。
 	var result SuperStopResult
@@ -966,7 +1025,7 @@ func (s TerminalService) executeStopSuper(ctx context.Context, task domain.Task,
 	for _, disk := range dataDisks {
 		reduction, ok := savedByLUN[disk.lun]
 		if !ok {
-			return SuperStopResult{}, fmt.Errorf("数据盘 %s 未保存：存储层没有返回它的还原点", disk.disk.MountTarget)
+			return SuperStopResult{}, errs.Tag(fmt.Errorf("数据盘 %s 未保存：存储层没有返回它的还原点", disk.disk.MountTarget), "apiErr.d2bcae987e", map[string]string{"a0": fmt.Sprintf("%s", disk.disk.MountTarget)})
 		}
 		reduction.ConfigID = disk.config.ID
 		reduction.Name = disk.name
@@ -1027,12 +1086,16 @@ func (s TerminalService) executeStopSuper(ctx context.Context, task domain.Task,
 // superSessionMissingError 说明勾选的哪块盘机器从未持有（盘分给分组后它还没以超管身份开过机）以及该怎么做。
 func superSessionMissingError(terminal domain.Terminal, lun int, dataDisks []superStopDisk) error {
 	disk := "系统盘"
+	args := map[string]string{"a0": terminal.MAC, "a1": disk, "a1_code": "errPhrase.systemDisk"}
 	for _, d := range dataDisks {
 		if d.lun == lun {
 			disk = "数据盘 " + d.disk.MountTarget
+			args["a1"] = disk
+			args["a1_code"] = "errPhrase.dataDisk"
+			args["a1_args"] = fmt.Sprintf(`{"mount":%q}`, d.disk.MountTarget)
 		}
 	}
-	return errs.Invalid(fmt.Sprintf("超管机 %s 没有%s的会话可保存：它还没有带着这块盘以超管机开机过。去掉这块盘的勾选，或先开机再停机", terminal.MAC, disk))
+	return errs.Tag(errs.Invalid(fmt.Sprintf("超管机 %s 没有%s的会话可保存：它还没有带着这块盘以超管机开机过。去掉这块盘的勾选，或先开机再停机", terminal.MAC, disk)), "apiErr.0d760ea40e", args)
 }
 
 func (s TerminalService) waitTerminalOffline(ctx context.Context, id string, maxWait time.Duration) error {
@@ -1069,7 +1132,7 @@ func (s TerminalService) validateTerminal(ctx context.Context, terminal domain.T
 	}
 	for _, v := range installations {
 		if v.Active() && (v.MAC == storage.NormalizeMAC(terminal.MAC) || v.IP == terminal.IP) {
-			return errs.Conflict("客户机或 IP 正在从 ISO 创建镜像，请先完成或取消安装任务")
+			return errs.Tag(errs.Conflict("客户机或 IP 正在从 ISO 创建镜像，请先完成或取消安装任务"), "apiErr.dda5991036", nil)
 		}
 	}
 	group, err := s.Store.Groups().Get(ctx, terminal.GroupID)
@@ -1169,15 +1232,26 @@ func ensureTerminalIPInGroup(value string, group domain.Group) error {
 		return err
 	}
 	if !pool.contains(ipv4Uint32(ip)) {
-		return terminalIPOutsideGroup(fmt.Sprintf("%s 不在分组 %s 的范围 %s–%s 内；留空自动分配", ip, group.Name, ipv4String(pool.start), ipv4String(pool.end)))
+		return terminalIPOutsideGroup{ip: ip.String(), group: group.Name, from: ipv4String(pool.start), to: ipv4String(pool.end)}
 	}
 	return nil
 }
 
 // terminalIPOutsideGroup 是带上地址范围的 ErrTerminalInvalidIP：判断通用错误的调用方仍能匹配，操作者也能看到地址没落在哪个窗口。
-type terminalIPOutsideGroup string
+type terminalIPOutsideGroup struct {
+	ip, group, from, to string
+}
 
-func (e terminalIPOutsideGroup) Error() string { return string(e) }
+func (e terminalIPOutsideGroup) Error() string {
+	return fmt.Sprintf("%s 不在分组 %s 的范围 %s–%s 内；留空自动分配", e.ip, e.group, e.from, e.to)
+}
+
+func (e terminalIPOutsideGroup) ErrorCode() string { return "termErr.ipOutsideGroup" }
+
+func (e terminalIPOutsideGroup) ErrorArgs() map[string]string {
+	return map[string]string{"ip": e.ip, "group": e.group, "from": e.from, "to": e.to}
+}
+
 func (e terminalIPOutsideGroup) Is(target error) bool {
 	return target == ErrTerminalInvalidIP || target == errs.ErrInvalid
 }

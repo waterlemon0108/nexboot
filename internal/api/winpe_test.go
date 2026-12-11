@@ -16,6 +16,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/tianwei/diskless/internal/control/errs"
 	"github.com/tianwei/diskless/internal/control/pe"
 	"github.com/tianwei/diskless/internal/domain"
 	"github.com/tianwei/diskless/internal/ha"
@@ -272,6 +273,9 @@ func (f *fakePEService) File(_ context.Context, _ string, name, platform string)
 	if name == "BCD" {
 		return pe.PEFile{Name: name, Content: []byte("bcd-for-" + platform)}, nil
 	}
+	if name == "gone.bin" {
+		return pe.PEFile{}, errs.Tag(errs.NotFound("没有这个文件"), "apiErr.503c36a118", nil)
+	}
 	return pe.PEFile{}, io.ErrUnexpectedEOF
 }
 func (f *fakePEService) MarkBooted(context.Context, string) error { f.booted++; return nil }
@@ -319,8 +323,11 @@ func TestPESessionEndpointsCheckTokenAndSource(t *testing.T) {
 	if rec := do(http.MethodPost, "/boot/pe/tok/result", "192.168.10.40", strings.NewReader(`{"ok":true,"stage":"probe","message":"fine"}`)); rec.Code != http.StatusNoContent || svc.result == nil || !svc.result.OK || svc.result.Message != "fine" {
 		t.Fatalf("result status=%d result=%+v", rec.Code, svc.result)
 	}
-	if rec := do(http.MethodPost, "/boot/pe/tok/result", "192.168.10.40", strings.NewReader("not json")); rec.Code != http.StatusBadRequest {
-		t.Fatalf("坏 JSON 应 400，得到 %d", rec.Code)
+	if rec := do(http.MethodPost, "/boot/pe/tok/result", "192.168.10.40", strings.NewReader("not json")); rec.Code != http.StatusBadRequest || strings.Contains(rec.Header().Get("Content-Type"), "json") || strings.Contains(rec.Body.String(), `"code"`) || !strings.Contains(rec.Body.String(), "结果不是合法 JSON") {
+		t.Fatalf("坏 JSON 应是纯文本 400，status=%d type=%s body=%q", rec.Code, rec.Header().Get("Content-Type"), rec.Body.String())
+	}
+	if rec := do(http.MethodGet, "/boot/pe/tok/gone.bin", "192.168.10.40", nil); rec.Code != http.StatusNotFound || strings.Contains(rec.Header().Get("Content-Type"), "json") || strings.Contains(rec.Body.String(), `"code"`) || !strings.Contains(rec.Body.String(), "没有这个文件") {
+		t.Fatalf("缺文件应是纯文本 404，status=%d type=%s body=%q", rec.Code, rec.Header().Get("Content-Type"), rec.Body.String())
 	}
 	if rec := do(http.MethodPost, "/boot/pe/tok/log/console.log", "192.168.10.40", strings.NewReader("line1")); rec.Code != http.StatusNoContent || svc.logs["console.log"] != "line1" {
 		t.Fatalf("log status=%d logs=%v", rec.Code, svc.logs)

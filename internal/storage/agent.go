@@ -2,6 +2,7 @@ package storage
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -93,6 +94,20 @@ func (e SuperBaseOutdated) Error() string {
 		strings.Join(e.Newer, "、"))
 }
 
+func (e SuperBaseOutdated) ErrorCode() string { return "storageErr.superBaseOutdated" }
+
+func (e SuperBaseOutdated) ErrorArgs() map[string]string {
+	items := make([]map[string]string, 0, len(e.Newer))
+	for _, s := range e.Newer {
+		items = append(items, map[string]string{"text": s})
+	}
+	raw, _ := json.Marshal(items)
+	return map[string]string{
+		"newer":       strings.Join(e.Newer, "、"),
+		"newer_items": string(raw),
+	}
+}
+
 // SuperHiveUnsafe 表示超管机系统盘不能原样存成还原点：休眠/快速启动关机（hiberfil.sys 有效），
 // 或 SYSTEM 注册表处于未提交状态且事务日志无法安全回放。拒绝时池和配置都未改动。
 type SuperHiveUnsafe struct {
@@ -105,6 +120,27 @@ func (e SuperHiveUnsafe) Error() string {
 		return "超管机是以快速启动/休眠方式关机的，系统盘状态不完整，未保存还原点（配置和已有还原点均未改动）；请在超管机上关闭快速启动（管理员执行 powercfg /h off）后完全关机，再保存"
 	}
 	return fmt.Sprintf("超管机未正常关机，系统注册表无法安全恢复（%s），未保存还原点（配置和已有还原点均未改动）；请重新开机超管机后从开始菜单正常关机，再保存", e.Reason)
+}
+
+func (e SuperHiveUnsafe) ErrorCode() string {
+	if e.FastStartup {
+		return "storageErr.superHive.fastStartup"
+	}
+	return "storageErr.superHive.dirty"
+}
+
+func (e SuperHiveUnsafe) ErrorArgs() map[string]string {
+	if e.FastStartup {
+		return nil
+	}
+	args := map[string]string{"reason": e.Reason}
+	if sub, ok := strings.CutPrefix(e.Reason, "注册表事务日志回放失败："); ok {
+		args["reason_code"] = "errPhrase.hiveReplayFailed"
+		if raw, err := json.Marshal(map[string]string{"reason": sub}); err == nil {
+			args["reason_args"] = string(raw)
+		}
+	}
+	return args
 }
 
 type LUN struct {
@@ -330,9 +366,11 @@ type WinREExtract struct {
 }
 
 type InspectItem struct {
-	Name   string
-	Level  domain.HealthLevel
-	Detail string
+	Name       string
+	Level      domain.HealthLevel
+	Detail     string
+	DetailCode string
+	DetailArgs map[string]string
 }
 
 type InspectReport struct {

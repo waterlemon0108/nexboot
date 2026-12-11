@@ -363,6 +363,32 @@ func TestTaskRepoListPaged(t *testing.T) {
 	}
 }
 
+func TestTaskMessageCodeRoundTrip(t *testing.T) {
+	ctx := context.Background()
+	st := newTestStore(t)
+	task := domain.Task{
+		ID: "task-code", Type: domain.TaskTypeModelAdapt, Status: domain.TaskStatusRunning,
+		Message: "引导客户机：请开启「前台」，自动生成机型配置", MessageCode: "taskMsg.adapt.guide",
+		MessageArgs: map[string]string{"name": "前台"},
+		Error:       "存储池空间不足", ErrorCode: "taskErr.zfs.noSpace",
+		CreatedAt: time.Date(2026, 7, 1, 10, 0, 0, 0, time.UTC),
+	}
+	if err := st.Tasks().Create(ctx, task); err != nil {
+		t.Fatal(err)
+	}
+	got, err := st.Tasks().Get(ctx, task.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.Message != task.Message || got.MessageCode != task.MessageCode || got.MessageArgs["name"] != "前台" || got.ErrorCode != "taskErr.zfs.noSpace" || got.Error != task.Error {
+		t.Fatalf("round trip: %#v", got)
+	}
+	listed, _, err := st.Tasks().ListPaged(ctx, "", 10, 0)
+	if err != nil || len(listed) != 1 || listed[0].MessageCode != task.MessageCode || listed[0].ErrorCode != task.ErrorCode {
+		t.Fatalf("list: %#v %v", listed, err)
+	}
+}
+
 // 迁移 0040 之前的设置行 data_pool 为 NULL，扫进普通 string 会报
 // "converting NULL to string is unsupported"，让所有设置读取（含镜像导入路径）都 500。Get 必须把 NULL 当作 ""。
 func TestSystemSettingsGetToleratesNullDataPool(t *testing.T) {

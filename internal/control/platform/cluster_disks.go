@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"time"
 
+	"github.com/tianwei/diskless/internal/control/errs"
 	"github.com/tianwei/diskless/internal/control/ops"
 	"github.com/tianwei/diskless/internal/store"
 )
@@ -28,10 +29,10 @@ func (c ClusterDisks) List(ctx context.Context, node string) (ops.DiskListResult
 	}
 	srv, err := c.Store.Servers().Get(ctx, node)
 	if err != nil {
-		return ops.DiskListResult{}, fmt.Errorf("节点 %s 不在集群花名册里：%w", node, err)
+		return ops.DiskListResult{}, errs.Tag(fmt.Errorf("节点 %s 不在集群花名册里：%w", node, err), "apiErr.eefcf71d7f", map[string]string{"a0": fmt.Sprintf("%s", node), "a1": fmt.Sprintf("%s", err)})
 	}
 	if srv.APIURL == "" {
-		return ops.DiskListResult{}, fmt.Errorf("节点 %s 没有登记管理地址", node)
+		return ops.DiskListResult{}, errs.Tag(fmt.Errorf("节点 %s 没有登记管理地址", node), "apiErr.dc404744ec", map[string]string{"a0": fmt.Sprintf("%s", node)})
 	}
 	timeout := c.Timeout
 	if timeout == 0 {

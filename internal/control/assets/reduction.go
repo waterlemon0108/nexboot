@@ -2,6 +2,7 @@ package assets
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"strings"
@@ -17,12 +18,12 @@ import (
 )
 
 var (
-	ErrReductionExists        = errs.Conflict("还原点已存在")
-	ErrReductionInUse         = errs.Conflict("还原点正在使用中")
-	ErrReductionHasDependents = errs.Conflict("该还原点正被其它对象占用")
-	ErrReductionNameRequired  = errs.Invalid("还原点名称必填")
-	ErrReductionNameTooLong   = errs.Invalid("还原点名称最多 60 个字符")
-	ErrReductionKeepRequired  = errs.Invalid("必须指定要保留的还原点")
+	ErrReductionExists        = errs.Tag(errs.Conflict("还原点已存在"), "apiErr.dd92df9a47", nil)
+	ErrReductionInUse         = errs.Tag(errs.Conflict("还原点正在使用中"), "apiErr.e213187bbc", nil)
+	ErrReductionHasDependents = errs.Tag(errs.Conflict("该还原点正被其它对象占用"), "apiErr.6bcdac7ae0", nil)
+	ErrReductionNameRequired  = errs.Tag(errs.Invalid("还原点名称必填"), "apiErr.64754dc8b8", nil)
+	ErrReductionNameTooLong   = errs.Tag(errs.Invalid("还原点名称最多 60 个字符"), "apiErr.7cf917829b", nil)
+	ErrReductionKeepRequired  = errs.Tag(errs.Invalid("必须指定要保留的还原点"), "apiErr.1cd70bc663", nil)
 )
 
 // reductionNameMaxRunes 远低于 ZFS 限制，是为了名字在界面列表里放得下。
@@ -192,7 +193,7 @@ func (s ReductionService) SetCurrent(ctx context.Context, reductionID string) (S
 		return SetCurrentResult{}, err
 	}
 	if reduction.Status != domain.ReductionStatusReady {
-		return SetCurrentResult{}, errs.Conflict(fmt.Sprintf("还原点 %s 还没就绪（%s），就绪后再应用", displayOf(reduction), reduction.Status))
+		return SetCurrentResult{}, errs.Tag(errs.Conflict(fmt.Sprintf("还原点 %s 还没就绪（%s），就绪后再应用", displayOf(reduction), reduction.Status)), "apiErr.a4dd15c268", map[string]string{"a0": fmt.Sprintf("%s", displayOf(reduction)), "a1": fmt.Sprintf("%s", reduction.Status)})
 	}
 	cfg, err := s.Store.Configs().Get(ctx, reduction.ConfigID)
 	if err != nil {
@@ -233,7 +234,7 @@ func setConfigCurrent(ctx context.Context, tx store.Store, configID, reductionID
 	}
 	reduction, err := tx.Reductions().Get(ctx, reductionID)
 	if errs.IsNotFound(err) || (err == nil && reduction.ConfigID != configID) {
-		return errs.Conflict(fmt.Sprintf("要应用的还原点已在此期间被删除，配置 %s 的应用点没有改动；请刷新后重新选择", cfg.Name))
+		return errs.Tag(errs.Conflict(fmt.Sprintf("要应用的还原点已在此期间被删除，配置 %s 的应用点没有改动；请刷新后重新选择", cfg.Name)), "apiErr.a1241f6edc", map[string]string{"a0": fmt.Sprintf("%s", cfg.Name)})
 	}
 	if err != nil {
 		return err
@@ -482,10 +483,7 @@ func (s ReductionService) ensureReductionRemovable(ctx context.Context, ix refIn
 			if !ix.reductionInUse(reduction.ID) {
 				return nil, nil
 			}
-			return nil, errs.Conflict(fmt.Sprintf(
-				"还原点 %s 的快照在存储池上已丢失，它已经不能用来开机，但仍被引用着。"+
-					"请先把该配置的当前应用点切到其它还原点，再删除它",
-				displayNameOf(reduction)))
+			return nil, errs.Tag(errs.Conflict(fmt.Sprintf("还原点 %s 的快照在存储池上已丢失，它已经不能用来开机，但仍被引用着。"+"请先把该配置的当前应用点切到其它还原点，再删除它", displayNameOf(reduction))), "apiErr.2a3f602ca1", map[string]string{"a0": fmt.Sprintf("%s", displayNameOf(reduction))})
 		}
 		return nil, err
 	}
@@ -494,7 +492,7 @@ func (s ReductionService) ensureReductionRemovable(ctx context.Context, ix refIn
 		return nil, err
 	}
 	if len(blockers) > 0 {
-		return nil, blocked(ErrReductionHasDependents, explainBlockers(ctx, s.Store, blockers, "该还原点"))
+		return nil, blockedPhrases(ErrReductionHasDependents, explainBlockerPhrases(ctx, s.Store, blockers, "该还原点"))
 	}
 	if err := s.ensureNotApplied(ctx, ix, cfg, reduction); err != nil {
 		return nil, err
@@ -566,18 +564,22 @@ func (s ReductionService) ensureNotApplied(ctx context.Context, ix refIndex, cfg
 		return err
 	}
 	if len(siblings) <= 1 {
-		return errs.Conflict(fmt.Sprintf("还原点「%s」是配置「%s」唯一的还原点，删掉它配置就没有可开机的内容；请先新建一个还原点，或者删除整个配置",
-			displayNameOf(reduction), cfg.Name))
+		return errs.Tag(errs.Conflict(fmt.Sprintf("还原点「%s」是配置「%s」唯一的还原点，删掉它配置就没有可开机的内容；请先新建一个还原点，或者删除整个配置", displayNameOf(reduction), cfg.Name)), "apiErr.94bee9005e", map[string]string{"a0": fmt.Sprintf("%s", displayNameOf(reduction)), "a1": fmt.Sprintf("%s", cfg.Name)})
 	}
 	if cfg.DefaultReductionID == nil || *cfg.DefaultReductionID != reduction.ID {
 		return nil
 	}
 	who := ""
-	if users := ix.describeConfigUsers(cfg.ID); len(users) > 0 {
-		who = "，" + strings.Join(users, "、") + " 正用它开机"
+	args := map[string]string{"a0": displayNameOf(reduction), "a1": cfg.Name, "a2": ""}
+	if users, itemsJSON := ix.describeConfigUserItems(cfg.ID); len(users) > 0 {
+		joined := strings.Join(users, "、")
+		who = "，" + joined + " 正用它开机"
+		args["a2"] = who
+		args["a2_code"] = "errPhrase.pointInUseBy"
+		subRaw, _ := json.Marshal(map[string]string{"users": joined, "users_items": itemsJSON})
+		args["a2_args"] = string(subRaw)
 	}
-	return errs.Conflict(fmt.Sprintf("还原点「%s」是配置「%s」当前应用的还原点%s；请先应用该配置的其它还原点，再删除它",
-		displayNameOf(reduction), cfg.Name, who))
+	return errs.Tag(errs.Conflict(fmt.Sprintf("还原点「%s」是配置「%s」当前应用的还原点%s；请先应用该配置的其它还原点，再删除它", displayNameOf(reduction), cfg.Name, who)), "apiErr.495ee3630d", args)
 }
 
 // ValidateReductionName keeps PE adaptation naming consistent with restore-point creation.

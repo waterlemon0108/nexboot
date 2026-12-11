@@ -2,6 +2,7 @@
 // 页面只需声明取数函数和成功提示。
 import React from 'react';
 import { api } from './api.js';
+import { textFromCode } from './text.js';
 
 // 解开后端的 `{items: [...]}` 列表包装（或直接是数组）。
 
@@ -22,7 +23,7 @@ export function useResource(fetcher, deps = []) {
       setError("");
     } catch (e) {
       if (mine !== seq.current) return;
-      setError(e.message || "加载失败");
+      setError(e.message || textFromCode("common.loadFailed", {}, "加载失败"));
     } finally {
       if (mine === seq.current) setLoading(false);
     }
@@ -76,7 +77,8 @@ export function useMutation(toast) {
   const [busy, setBusy] = React.useState(false);
   const alive = React.useRef(true);
   React.useEffect(() => () => { alive.current = false; }, []);
-  const run = React.useCallback(async (fn, okMsg, { reload, errMsg = "操作失败" } = {}) => {
+  const run = React.useCallback(async (fn, okMsg, { reload, errMsg } = {}) => {
+    const fail = errMsg || textFromCode("common.actionFailed", {}, "操作失败");
     setBusy(true);
     try {
       const res = await fn();
@@ -87,7 +89,7 @@ export function useMutation(toast) {
         followTask(taskId, {
           alive: () => alive.current,
           onSettled: (task) => {
-            if (task.Status === "failed") toast(task.Error || errMsg, "err");
+            if (task.Status === "failed") toast(textFromCode(task.ErrorCode, task.ErrorArgs, task.Error) || fail, "err");
             if (reload) reload();
             onMutation.emit();
           },
@@ -97,7 +99,7 @@ export function useMutation(toast) {
       if (reload) await reload();
       return true;
     } catch (e) {
-      toast(e.message || errMsg, "err");
+      toast(e.message || fail, "err");
       return false;
     } finally {
       setBusy(false);

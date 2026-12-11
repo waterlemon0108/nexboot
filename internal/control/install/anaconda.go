@@ -72,16 +72,17 @@ func inspectAnaconda(ctx context.Context, source string, lookup map[string]strin
 		distribution = "alma"
 	}
 	if distribution == "" || arch != "x86_64" || !regexp.MustCompile(`^[789](\.[0-9]+)*$`).MatchString(version) {
-		return meta, errs.Invalid("请使用 CentOS/RHEL/Rocky/AlmaLinux 7、8 或 9 的 x86_64 完整 DVD；这张 ISO 的发行版、版本或架构尚不支持")
+		return meta, errs.Tag(errs.Invalid("请使用 CentOS/RHEL/Rocky/AlmaLinux 7、8 或 9 的 x86_64 完整 DVD；这张 ISO 的发行版、版本或架构尚不支持"), "apiErr.46e9bbcedd", nil)
 	}
 	for _, entry := range []string{info["stage2.mainimage"], info["images-x86_64.kernel"], info["images-x86_64.initrd"], "efi/boot/bootx64.efi"} {
 		if entry == "" || lookup[strings.ToLower(entry)] == "" {
-			return meta, errs.Invalid("请使用完整 DVD：Anaconda ISO 缺少安装内核、启动环境或 x64 UEFI 文件")
+			return meta, errs.Tag(errs.Invalid("请使用完整 DVD：Anaconda ISO 缺少安装内核、启动环境或 x64 UEFI 文件"), "apiErr.0bc3c58f07", nil)
 		}
 	}
 	if info["images-x86_64.kernel"] != "images/pxeboot/vmlinuz" || info["images-x86_64.initrd"] != "images/pxeboot/initrd.img" {
-		return meta, errs.Invalid("请使用标准 Anaconda DVD：这张 ISO 的安装内核路径尚不支持")
+		return meta, errs.Tag(errs.Invalid("请使用标准 Anaconda DVD：这张 ISO 的安装内核路径尚不支持"), "apiErr.045a2a37cc", nil)
 	}
+
 	// 完整 DVD 才有离线软件源；7 为根目录，8/9 为 BaseOS 与 AppStream。
 	repos := []string{"repodata/repomd.xml"}
 	if version[0] != '7' {
@@ -89,7 +90,7 @@ func inspectAnaconda(ctx context.Context, source string, lookup map[string]strin
 	}
 	for _, repo := range repos {
 		if lookup[repo] == "" {
-			return meta, errs.Invalid("请使用完整 DVD：ISO 缺少离线软件源 " + repo + "，不能使用 boot/netinstall ISO")
+			return meta, errs.Tag(errs.Invalid("请使用完整 DVD：ISO 缺少离线软件源 "+repo+"，不能使用 boot/netinstall ISO"), "apiErr.1f67d630d9", map[string]string{"a0": fmt.Sprintf("%s", repo)})
 		}
 	}
 	for _, pkg := range []string{"iscsi-initiator-utils", "dracut-network", "curl", anacondaPythonPackage(version), "grub2-efi-x64", "shim-x64", "openssh-server", "NetworkManager", "grubby"} {
@@ -102,7 +103,7 @@ func inspectAnaconda(ctx context.Context, source string, lookup map[string]strin
 			}
 		}
 		if !found {
-			return meta, errs.Invalid(fmt.Sprintf("请使用包含 %s 的完整 DVD：无盘安装不会从外网补装软件包", pkg))
+			return meta, errs.Tag(errs.Invalid(fmt.Sprintf("请使用包含 %s 的完整 DVD：无盘安装不会从外网补装软件包", pkg)), "apiErr.8219fe1dda", map[string]string{"a0": fmt.Sprintf("%s", pkg)})
 		}
 	}
 	meta.OSType = domain.OSTypeLinux
@@ -116,11 +117,11 @@ func inspectAnaconda(ctx context.Context, source string, lookup map[string]strin
 // after the installer has identified the server's unique writable iSCSI LUN.
 func AnacondaKickstart(s domain.InstallSession, base, passwordHash string) ([]byte, error) {
 	if !regexp.MustCompile(`^[a-z][a-z0-9_-]{0,31}$`).MatchString(s.Username) || !regexp.MustCompile(`^\$6\$[A-Za-z0-9./$-]+$`).MatchString(passwordHash) {
-		return nil, fmt.Errorf("RHEL 系安装账户或密码摘要无效")
+		return nil, errs.Tag(fmt.Errorf("RHEL 系安装账户或密码摘要无效"), "apiErr.bff1e35874", nil)
 	}
 	mac := strings.ToLower(s.MAC)
 	if !regexp.MustCompile(`^[0-9a-f]{12}$`).MatchString(mac) {
-		return nil, fmt.Errorf("安装客户机 MAC 无效")
+		return nil, errs.Tag(fmt.Errorf("安装客户机 MAC 无效"), "apiErr.e1fac01539", nil)
 	}
 	mac = mac[0:2] + ":" + mac[2:4] + ":" + mac[4:6] + ":" + mac[6:8] + ":" + mac[8:10] + ":" + mac[10:12]
 	repo := ""
@@ -208,7 +209,7 @@ for name in anaconda storage program iscsi; do
   curl -fsS --max-time 30 --data-binary @/tmp/nd-upload.log '%slog/'"$name.log" || true
  done
 rm -f /tmp/nd-iscsi-raw.log /tmp/nd-upload.log
-curl -fsS --max-time 30 -H 'Content-Type: application/json' --data '{"attempt":%d,"phase":"failed","message":"RHEL 系安装失败，请查看 Anaconda 安装日志"}' '%sreport' || true
+curl -fsS --max-time 30 -H 'Content-Type: application/json' --data '{"attempt":%d,"phase":"failed","message":"RHEL 系安装失败，请查看 Anaconda 安装日志","message_code":"install.report.rhelFailed"}' '%sreport' || true
 %%end
 `, s.Username, passwordHash, mac, repo, base, anacondaPythonPackage(s.Version), base, base, s.Attempt, base)), nil
 }
@@ -231,11 +232,11 @@ func (r Runtime) anacondaContent(s domain.InstallSession, m MediaFiles, password
 		return m, err
 	}
 	if string(pvd[1:6]) != "CD001" {
-		return m, fmt.Errorf("RHEL 系 DVD 缺少 ISO9660 卷标，请使用完整官方 DVD")
+		return m, errs.Tag(fmt.Errorf("RHEL 系 DVD 缺少 ISO9660 卷标，请使用完整官方 DVD"), "apiErr.aa6ca41f03", nil)
 	}
 	label := strings.TrimSpace(string(pvd[40:72]))
 	if !regexp.MustCompile(`^[A-Za-z0-9_. -]+$`).MatchString(label) {
-		return m, fmt.Errorf("RHEL 系 DVD 卷标不支持，请使用官方 DVD")
+		return m, errs.Tag(fmt.Errorf("RHEL 系 DVD 卷标不支持，请使用官方 DVD"), "apiErr.faa23dd2ba", nil)
 	}
 	m.Content["media-label"] = []byte(strings.ReplaceAll(label, " ", `\x20`))
 	for _, name := range []string{"anaconda-early.py", "anaconda-finish.sh", "iso-startup.py"} {
@@ -246,6 +247,8 @@ func (r Runtime) anacondaContent(s domain.InstallSession, m MediaFiles, password
 		b = bytes.ReplaceAll(b, []byte("__SIZE__"), []byte(strconv.FormatInt(s.SizeBytes, 10)))
 		if name == "iso-startup.py" {
 			b = bytes.ReplaceAll(b, []byte("Ubuntu"), []byte("Linux"))
+			b = bytes.ReplaceAll(b, []byte("install.report.ubuntuFirstBoot"), []byte("install.report.linuxFirstBoot"))
+			b = bytes.ReplaceAll(b, []byte("install.report.ubuntuVerified"), []byte("install.report.linuxVerified"))
 		}
 		m.Content[name] = b
 	}

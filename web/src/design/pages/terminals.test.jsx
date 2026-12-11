@@ -7,6 +7,7 @@ import { StoreProvider, useStore } from '../store.jsx';
 import { ConfirmProvider } from '../overlay.jsx';
 import { PageTerminals } from './terminals.jsx';
 import { PageModels } from './models.jsx';
+import i18n from '../../i18n.js';
 
 // 客户机页：后端部分接口失败时列表仍可用，筛选结果正确，保存超管机必须填还原点名。
 
@@ -514,6 +515,13 @@ describe('终端页', () => {
     await userEvent.click(await screen.findByLabelText('保存数据盘 D:'));
     await userEvent.click(screen.getByRole('button', { name: /保存还原点|存盘停机/ }));
     expect(stopSuper).not.toHaveBeenCalled();
+  });
+
+  it('列表上的状态说明跟着当前语言走', async () => {
+    await i18n.changeLanguage('en');
+    renderPage();
+    expect(await screen.findByText('Online status comes from the iSCSI session · refreshes every 15 seconds')).toBeTruthy();
+    expect(screen.queryByText('在线状态由 iSCSI 会话判定 · 每 15 秒自动刷新')).toBeNull();
   });
 });
 

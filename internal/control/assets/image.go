@@ -24,8 +24,8 @@ import (
 )
 
 var (
-	ErrImageExists = errs.Conflict("镜像已存在")
-	ErrImageInUse  = errs.Conflict("镜像正在使用中")
+	ErrImageExists = errs.Tag(errs.Conflict("镜像已存在"), "apiErr.b51bc11563", nil)
+	ErrImageInUse  = errs.Tag(errs.Conflict("镜像正在使用中"), "apiErr.d628f726a8", nil)
 )
 
 type ImageService struct {
@@ -102,10 +102,10 @@ func (s ImageService) ImportImage(ctx context.Context, req ImportImageRequest) (
 	req.Name = strings.TrimSpace(req.Name)
 	req.SourcePath = strings.TrimSpace(req.SourcePath)
 	if req.Name == "" || req.SourcePath == "" || req.OSType == "" {
-		return ImportImageResult{}, errs.Invalid("name, source_path and os_type are required")
+		return ImportImageResult{}, errs.Tag(errs.Invalid("name, source_path and os_type are required"), "apiErr.445b90f32a", nil)
 	}
 	if req.OSType != domain.OSTypeWindows && req.OSType != domain.OSTypeLinux {
-		return ImportImageResult{}, errs.Invalid("invalid os_type: " + string(req.OSType))
+		return ImportImageResult{}, errs.Tag(errs.Invalid("invalid os_type: "+string(req.OSType)), "apiErr.734c058f01", map[string]string{"a0": fmt.Sprintf("%s", string(req.OSType))})
 	}
 	purpose, err := parsePurpose(req.Purpose)
 	if err != nil {
@@ -168,7 +168,7 @@ func parsePurpose(raw string) (domain.ImagePurpose, error) {
 	case "data":
 		return domain.ImagePurposeData, nil
 	}
-	return "", errs.Invalid("镜像用途只能是 system（系统盘）或 data（数据盘）")
+	return "", errs.Tag(errs.Invalid("镜像用途只能是 system（系统盘）或 data（数据盘）"), "apiErr.304470b961", nil)
 }
 
 const blankImageMinBytes = 1 << 30
@@ -178,14 +178,14 @@ const blankImageMinBytes = 1 << 30
 func (s ImageService) CreateBlankImage(ctx context.Context, req BlankImageRequest) (ImportImageResult, error) {
 	req.Name = strings.TrimSpace(req.Name)
 	if req.Name == "" {
-		return ImportImageResult{}, errs.Invalid("请填写数据盘镜像的名称")
+		return ImportImageResult{}, errs.Tag(errs.Invalid("请填写数据盘镜像的名称"), "apiErr.bb8774cacb", nil)
 	}
 	if req.SizeBytes < blankImageMinBytes {
-		return ImportImageResult{}, errs.Invalid("数据盘大小至少 1 GiB")
+		return ImportImageResult{}, errs.Tag(errs.Invalid("数据盘大小至少 1 GiB"), "apiErr.57cefe39f8", nil)
 	}
 	fs := strings.ToLower(strings.TrimSpace(req.Filesystem))
 	if fs != "ntfs" && fs != "ext4" {
-		return ImportImageResult{}, errs.Invalid("文件系统只能是 NTFS（Windows 客户机）或 ext4（Linux 客户机）")
+		return ImportImageResult{}, errs.Tag(errs.Invalid("文件系统只能是 NTFS（Windows 客户机）或 ext4（Linux 客户机）"), "apiErr.1b56b461ed", nil)
 	}
 	req.Filesystem = fs
 	claim, err := claimImageName(req.Name, "新建")
@@ -200,7 +200,7 @@ func (s ImageService) CreateBlankImage(ctx context.Context, req BlankImageReques
 	}
 	if s.Storage != nil {
 		if usage, err := s.Storage.SpaceUsage(ctx); err == nil && req.SizeBytes > usage.PoolAvailable {
-			return ImportImageResult{}, errs.Conflict(fmt.Sprintf("数据盘大小 %s 超过存储池可用 %s，请改小或先给存储池腾出空间", fmtBytes(req.SizeBytes), fmtBytes(usage.PoolAvailable)))
+			return ImportImageResult{}, errs.Tag(errs.Conflict(fmt.Sprintf("数据盘大小 %s 超过存储池可用 %s，请改小或先给存储池腾出空间", fmtBytes(req.SizeBytes), fmtBytes(usage.PoolAvailable))), "apiErr.b88490c4d1", map[string]string{"a0": fmt.Sprintf("%s", fmtBytes(req.SizeBytes)), "a1": fmt.Sprintf("%s", fmtBytes(usage.PoolAvailable))})
 		}
 	}
 	var created storage.ImportImageResult
@@ -229,7 +229,7 @@ func (s ImageService) executeCreateBlank(ctx context.Context, task domain.Task, 
 			t := task
 			t.Status = domain.TaskStatusRunning
 			t.Progress = percent
-			t.Message = message
+			noteProgress(&t, message)
 			_ = s.Store.Tasks().Update(ctx, t)
 		},
 	}
@@ -275,10 +275,10 @@ func (s ImageService) SetPurpose(ctx context.Context, id string, req SetPurposeR
 	if err != nil {
 		return domain.Image{}, err
 	}
-	var users []string
+	var items []userPhraseItem
 	for _, g := range ix.groups {
 		if purpose == domain.ImagePurposeData && g.SystemImageID == id {
-			users = append(users, g.Name)
+			items = append(items, userPhraseItem{Text: g.Name})
 		}
 	}
 	if purpose == domain.ImagePurposeSystem {
@@ -288,12 +288,22 @@ func (s ImageService) SetPurpose(ctx context.Context, id string, req SetPurposeR
 		}
 		for _, d := range ix.disks {
 			if d.ImageID == id {
-				users = append(users, groupName[d.GroupID]+" 的数据盘 "+d.MountTarget)
+				gname := groupName[d.GroupID]
+				items = append(items, userPhraseItem{
+					Code: "errPhrase.groupDataDisk",
+					Args: map[string]string{"group": gname, "mount": d.MountTarget},
+					Text: gname + " 的数据盘 " + d.MountTarget,
+				})
 			}
 		}
 	}
-	if len(users) > 0 {
-		return domain.Image{}, errs.Conflict(fmt.Sprintf("请先在分组里改绑其他镜像再改用途：%s 正被 %s 使用", img.Name, strings.Join(users, "、")))
+	if len(items) > 0 {
+		users, itemsJSON := encodeUserPhraseItems(items)
+		args := map[string]string{"a0": fmt.Sprintf("%s", img.Name), "a1": strings.Join(users, "、")}
+		if itemsJSON != "" {
+			args["a1_items"] = itemsJSON
+		}
+		return domain.Image{}, errs.Tag(errs.Conflict(fmt.Sprintf("请先在分组里改绑其他镜像再改用途：%s 正被 %s 使用", img.Name, args["a1"])), "apiErr.643f28b8c1", args)
 	}
 	img.Purpose = purpose
 	if err := s.Store.Images().Update(ctx, img); err != nil {
@@ -354,8 +364,7 @@ func (s ImageService) ensureImportFits(ctx context.Context, sourcePath string) e
 	if need <= usage.PoolAvailable {
 		return nil
 	}
-	return errs.Conflict(fmt.Sprintf("请先给存储池腾出空间再导入 %s：可用 %s，源文件数据 %s。删除不用的镜像或还原点，或给存储池加盘",
-		filepath.Base(sourcePath), fmtBytes(usage.PoolAvailable), fmtBytes(need)))
+	return errs.Tag(errs.Conflict(fmt.Sprintf("请先给存储池腾出空间再导入 %s：可用 %s，源文件数据 %s。删除不用的镜像或还原点，或给存储池加盘", filepath.Base(sourcePath), fmtBytes(usage.PoolAvailable), fmtBytes(need))), "apiErr.734ebc1c78", map[string]string{"a0": fmt.Sprintf("%s", filepath.Base(sourcePath)), "a1": fmt.Sprintf("%s", fmtBytes(usage.PoolAvailable)), "a2": fmt.Sprintf("%s", fmtBytes(need))})
 }
 
 // poolAvailable 返回池剩余空间；问不到时返回 nil 表示未知，而不是 0。
@@ -415,7 +424,7 @@ func (s ImageService) executeImportImage(ctx context.Context, task domain.Task, 
 			t := task
 			t.Status = domain.TaskStatusRunning
 			t.Progress = percent
-			t.Message = message
+			noteProgress(&t, message)
 			_ = s.Store.Tasks().Update(ctx, t)
 		},
 	}
@@ -441,7 +450,7 @@ func (s ImageService) executeImportImage(ctx context.Context, task domain.Task, 
 		task.TargetRef = imported.Image.ID
 		task.Status = domain.TaskStatusRunning
 		task.Progress = 98
-		task.Message = "写入数据库"
+		task.Note("taskMsg.import.writeDB", "写入数据库", nil)
 		return tx.Tasks().Update(ctx, task)
 	}); err != nil {
 		if rollbackErr := s.rollbackImport(context.Background(), importReq, imported); rollbackErr != nil {
@@ -454,7 +463,7 @@ func (s ImageService) executeImportImage(ctx context.Context, task domain.Task, 
 	// 不影响导入成功。数据盘不可启动，不体检。
 	if imported.Image.Purpose != domain.ImagePurposeData {
 		task.Progress = 99
-		task.Message = "校验镜像"
+		task.Note("taskMsg.import.verify", "校验镜像", nil)
 		_ = s.Store.Tasks().Update(ctx, task)
 		_, _ = s.RunHealthCheck(ctx, imported.Image.ID)
 	}
@@ -462,7 +471,7 @@ func (s ImageService) executeImportImage(ctx context.Context, task domain.Task, 
 	// 体检之后才标记完成，让 100%/「完成」覆盖整个流程而非只是拷贝阶段。
 	task.Status = domain.TaskStatusSuccess
 	task.Progress = 100
-	task.Message = "完成"
+	task.Note("taskMsg.import.done", "完成", nil)
 	task.Result = imported.Image.ID
 	finished := s.now()
 	task.FinishedAt = &finished
@@ -474,14 +483,14 @@ func validateImportImageSource(sourcePath, importDir string) error {
 	clean := filepath.Clean(strings.TrimSpace(sourcePath))
 	importDir = filepath.Clean(strings.TrimSpace(importDir))
 	if importDir == "" || !filepath.IsAbs(importDir) {
-		return errs.Invalid("导入目录没有设成绝对路径，请到「系统参数」里改好导入目录再导入")
+		return errs.Tag(errs.Invalid("导入目录没有设成绝对路径，请到「系统参数」里改好导入目录再导入"), "apiErr.de818d121d", nil)
 	}
 	if !filepath.IsAbs(clean) || clean == importDir || !strings.HasPrefix(clean, importDir+"/") {
-		return errs.Invalid(fmt.Sprintf("请把文件放到导入目录 %s 下再导入：%s 不在这个目录里", importDir, strings.TrimSpace(sourcePath)))
+		return errs.Tag(errs.Invalid(fmt.Sprintf("请把文件放到导入目录 %s 下再导入：%s 不在这个目录里", importDir, strings.TrimSpace(sourcePath))), "apiErr.87dd1aa7a3", map[string]string{"a0": fmt.Sprintf("%s", importDir), "a1": fmt.Sprintf("%s", strings.TrimSpace(sourcePath))})
 	}
 	lower := strings.ToLower(clean)
 	if !isSupportedImportImageFile(lower) {
-		return errs.Invalid(fmt.Sprintf("不支持 %s 这种文件：请用 .vmdk/.vhd/.vhdx/.qcow2/.vdi/.raw/.img 磁盘文件，或本产品导出的 .zfs/.zfs.gz", filepath.Base(clean)))
+		return errs.Tag(errs.Invalid(fmt.Sprintf("不支持 %s 这种文件：请用 .vmdk/.vhd/.vhdx/.qcow2/.vdi/.raw/.img 磁盘文件，或本产品导出的 .zfs/.zfs.gz", filepath.Base(clean))), "apiErr.4d692f4273", map[string]string{"a0": fmt.Sprintf("%s", filepath.Base(clean))})
 	}
 	return nil
 }
@@ -512,7 +521,7 @@ func (s ImageService) importDir(ctx context.Context) (string, error) {
 		}
 	}
 	if strings.TrimSpace(s.ImportDir) == "" {
-		return "", errs.Invalid("请先创建存储池：上传和导入的文件存放在存储池的 imports 目录")
+		return "", errs.Tag(errs.Invalid("请先创建存储池：上传和导入的文件存放在存储池的 imports 目录"), "installErr.needPool", nil)
 	}
 	return s.ImportDir, nil
 }
@@ -544,9 +553,10 @@ func (s ImageService) exportableImage(ctx context.Context, id string) (domain.Im
 	}
 	switch img.State {
 	case domain.ImageStateImporting:
-		return domain.Image{}, errs.Conflict(fmt.Sprintf("镜像「%s」正在导入，请等导入完成后再导出", img.Name))
+		return domain.Image{}, errs.Tag(errs.Conflict(fmt.Sprintf("镜像「%s」正在导入，请等导入完成后再导出", img.Name)), "apiErr.575c12eb2a", map[string]string{"a0": fmt.Sprintf("%s", img.Name)})
+
 	case domain.ImageStateError:
-		return domain.Image{}, errs.Conflict(fmt.Sprintf("镜像「%s」状态异常，不能导出；请先重新导入", img.Name))
+		return domain.Image{}, errs.Tag(errs.Conflict(fmt.Sprintf("镜像「%s」状态异常，不能导出；请先重新导入", img.Name)), "apiErr.f498509e4f", map[string]string{"a0": fmt.Sprintf("%s", img.Name)})
 	}
 	return img, nil
 }
@@ -591,7 +601,7 @@ func (s ImageService) exportToDir(ctx context.Context, img domain.Image, sizeOf,
 	f, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o644)
 	if err != nil {
 		if os.IsExist(err) {
-			return ExportImageResult{}, errs.Conflict(fmt.Sprintf("导出文件 %s 已存在，请先移走或删除它", filepath.Base(path)))
+			return ExportImageResult{}, errs.Tag(errs.Conflict(fmt.Sprintf("导出文件 %s 已存在，请先移走或删除它", filepath.Base(path))), "apiErr.5a460c1948", map[string]string{"a0": fmt.Sprintf("%s", filepath.Base(path))})
 		}
 		return ExportImageResult{}, err
 	}
@@ -622,7 +632,7 @@ func (s ImageService) executeExport(ctx context.Context, task domain.Task, req s
 	f, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o644)
 	if err != nil {
 		if os.IsExist(err) {
-			return errs.Conflict(fmt.Sprintf("导出文件 %s 已存在，请稍后再试", filepath.Base(path)))
+			return errs.Tag(errs.Conflict(fmt.Sprintf("导出文件 %s 已存在，请稍后再试", filepath.Base(path))), "apiErr.22906fd219", map[string]string{"a0": fmt.Sprintf("%s", filepath.Base(path))})
 		}
 		return err
 	}
@@ -645,9 +655,11 @@ func (s ImageService) executeExport(ctx context.Context, task domain.Task, req s
 		t.Status = domain.TaskStatusRunning
 		t.Progress = percent
 		if estimated > 0 {
-			t.Message = fmt.Sprintf("已导出 %s / 约 %s", fmtBytes(written), fmtBytes(estimated))
+			writtenText, estimatedText := fmtBytes(written), fmtBytes(estimated)
+			t.Note("taskMsg.export.progress", fmt.Sprintf("已导出 %s / 约 %s", writtenText, estimatedText), map[string]string{"written": writtenText, "estimated": estimatedText})
 		} else {
-			t.Message = "已导出 " + fmtBytes(written)
+			writtenText := fmtBytes(written)
+			t.Note("taskMsg.export.written", "已导出 "+writtenText, map[string]string{"written": writtenText})
 		}
 		_ = s.Store.Tasks().Update(ctx, t)
 	}
@@ -723,8 +735,7 @@ func (s ImageService) ensureExportFits(ctx context.Context, sizeOf, name, dir st
 	if need <= free {
 		return nil
 	}
-	return errs.Conflict(fmt.Sprintf("导出目录空间不足：导出「%s」约需 %s，%s 所在磁盘仅剩 %s。请先清理该目录，或改用「下载到本地」",
-		name, fmtBytes(need), dir, fmtBytes(free)))
+	return errs.Tag(errs.Conflict(fmt.Sprintf("导出目录空间不足：导出「%s」约需 %s，%s 所在磁盘仅剩 %s。请先清理该目录，或改用「下载到本地」", name, fmtBytes(need), dir, fmtBytes(free))), "apiErr.f0d91d7f9d", map[string]string{"a0": fmt.Sprintf("%s", name), "a1": fmt.Sprintf("%s", fmtBytes(need)), "a2": fmt.Sprintf("%s", dir), "a3": fmt.Sprintf("%s", fmtBytes(free))})
 }
 
 func (s ImageService) dirFree(dir string) (int64, error) {
@@ -922,8 +933,7 @@ func (s ImageService) replicatingRefusal(img domain.Image, configIDs []string) e
 	if len(standbys) == 0 {
 		return nil
 	}
-	return errs.Conflict(fmt.Sprintf("请等备机 %s 收完镜像「%s」再删：它正在同步这个镜像，同步期间删不掉",
-		strings.Join(standbys, "、"), img.Name))
+	return errs.Tag(errs.Conflict(fmt.Sprintf("请等备机 %s 收完镜像「%s」再删：它正在同步这个镜像，同步期间删不掉", strings.Join(standbys, "、"), img.Name)), "apiErr.da559933b3", map[string]string{"a0": fmt.Sprintf("%s", strings.Join(standbys, "、")), "a1": fmt.Sprintf("%s", img.Name)})
 }
 
 func (s ImageService) DeleteImage(ctx context.Context, id string) error {
@@ -968,8 +978,11 @@ func (s ImageService) DeleteImage(ctx context.Context, id string) error {
 	if err != nil {
 		return err
 	}
-	if users := ix.describeImageUsers(id, configIDs, reductionIDs); len(users) > 0 {
-		return blocked(ErrImageInUse, fmt.Sprintf("请先让 %s 改用别的镜像", strings.Join(users, "、")))
+	if users, itemsJSON := ix.describeImageUserItems(id, configIDs, reductionIDs); len(users) > 0 {
+		joined := strings.Join(users, "、")
+		return blockedCoded(ErrImageInUse, "errPhrase.imageInUse",
+			fmt.Sprintf("请先让 %s 改用别的镜像", joined),
+			map[string]string{"users": joined, "users_items": itemsJSON})
 	}
 	// 池里可能有数据库不知道的克隆（分叉出的配置、孤儿客户机克隆）。本次本就要删的镜像及其配置
 	// 不算阻碍；镜像自身也要算进去：合并在 promote 后中断会让镜像挂在配置下面。
@@ -992,7 +1005,7 @@ func (s ImageService) DeleteImage(ctx context.Context, id string) error {
 			return err
 		}
 		if len(blockers) > 0 {
-			return blocked(ErrConfigHasDependents, explainBlockers(ctx, s.Store, blockers, "该镜像"))
+			return blockedPhrases(ErrConfigHasDependents, explainBlockerPhrases(ctx, s.Store, blockers, "该镜像"))
 		}
 		idle = append(idle, macs...)
 	}
@@ -1023,7 +1036,7 @@ func (s ImageService) DeleteImage(ctx context.Context, id string) error {
 			if refusal := s.replicatingRefusal(img, configIDs); refusal != nil {
 				return refusal
 			}
-			return errs.Conflict(fmt.Sprintf("镜像「%s」的数据正被占用，没有删掉：请稍等一两分钟再删", img.Name))
+			return errs.Tag(errs.Conflict(fmt.Sprintf("镜像「%s」的数据正被占用，没有删掉：请稍等一两分钟再删", img.Name)), "apiErr.a1f9314a64", map[string]string{"a0": fmt.Sprintf("%s", img.Name)})
 		}
 		return err
 	}
@@ -1097,10 +1110,11 @@ func (s ImageService) dropAsideImage(ctx context.Context, img domain.Image, conf
 		}
 		if unreachable {
 			slog.Warn("节点连不上，删除镜像被拒绝", "node", h.ServerID, "image", img.ID, "error", err)
-			return errs.Conflict(fmt.Sprintf("请先恢复节点 %s 再删除，镜像「%s」还没有动：这台现在连不上，它上面可能有这个镜像的旧副本。确定它短期回不来的话，等它离线满 %d 秒再删。",
-				who, img.Name, int(place.Freshness.Seconds())))
+			return errs.Tag(errs.Conflict(fmt.Sprintf("请先恢复节点 %s 再删除，镜像「%s」还没有动：这台现在连不上，它上面可能有这个镜像的旧副本。确定它短期回不来的话，等它离线满 %d 秒再删。", who, img.Name, int(place.Freshness.Seconds()))), "apiErr.8a9f09deae", map[string]string{"a0": fmt.Sprintf("%s", who), "a1": fmt.Sprintf("%s", img.Name), "a2": fmt.Sprintf("%d", int(place.Freshness.Seconds()))})
 		}
-		return errs.Conflict(fmt.Sprintf("请先处理节点 %s 后重试，镜像「%s」还没有动：%s", who, img.Name, zfs.OperatorMessage(err)))
+		args := map[string]string{"a0": who, "a1": img.Name}
+		zfs.EmbedFailure(args, "a2", err)
+		return errs.Tag(errs.Conflict(fmt.Sprintf("请先处理节点 %s 后重试，镜像「%s」还没有动：%s", who, img.Name, zfs.OperatorMessage(err))), "apiErr.42d774265a", args)
 	}
 	return nil
 }

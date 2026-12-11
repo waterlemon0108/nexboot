@@ -99,6 +99,13 @@ func TestAnacondaPrepareAndRenderUseOfflineDVDAndKickstart(t *testing.T) {
 			t.Errorf("missing %s", name)
 		}
 	}
+	startup := string(m.Content["iso-startup.py"])
+	if strings.Contains(startup, "install.report.ubuntuFirstBoot") || strings.Contains(startup, "install.report.ubuntuVerified") || strings.Contains(startup, "Ubuntu 首次启动") {
+		t.Fatalf("RHEL startup still reports Ubuntu: %s", startup)
+	}
+	if !strings.Contains(startup, "install.report.linuxFirstBoot") || !strings.Contains(startup, "Linux 首次启动成功，等待关机保存镜像") || !strings.Contains(startup, "install.report.linuxVerified") || !strings.Contains(startup, "Linux 普通无盘启动回报成功") {
+		t.Fatalf("RHEL startup missing Linux report: %s", startup)
+	}
 	zg, e := gzip.NewReader(bytes.NewReader(m.Content["nd-el7-updates.img"]))
 	if e != nil {
 		t.Fatal(e)

@@ -6,6 +6,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/tianwei/diskless/internal/control/errs"
 	"github.com/tianwei/diskless/internal/storage"
 )
 
@@ -132,9 +133,31 @@ func TestSuperStopRefusesAMisalignedDataDisk(t *testing.T) {
 	if !errors.As(err, &foreign) || foreign.LUN != 1 {
 		t.Fatalf("err = %v, want data disk lun 1 refused", err)
 	}
+	if code, args := errs.Code(err); code != "storageErr.superCloneForeign.save" || args["disk_code"] != "errPhrase.dataDiskLun" || args["have_code"] != "errPhrase.configNamed" {
+		t.Fatalf("SuperCloneForeign code=%q args=%+v", code, args)
+	}
 	noOpStartingWith(t, z.ops, "promote ")
 	if !z.snaps["tank/nd/dcfg2@0"] || !z.present("tank/run/SCLIENT-AABBCCDDEEFF-DATA-1") {
 		t.Fatalf("pool must be untouched: %v", z.state())
+	}
+}
+
+func TestSuperErrorsExposeCodes(t *testing.T) {
+	outdated := storage.SuperBaseOutdated{LUN: 0, Newer: []string{"@v2", "@v3"}}
+	if code, args := errs.Code(outdated); code != "storageErr.superBaseOutdated" || !strings.Contains(args["newer_items"], "@v2") {
+		t.Fatalf("SuperBaseOutdated code=%q args=%+v", code, args)
+	}
+	fast := storage.SuperHiveUnsafe{FastStartup: true}
+	if code, _ := errs.Code(fast); code != "storageErr.superHive.fastStartup" {
+		t.Fatalf("SuperHiveUnsafe fast code=%q", code)
+	}
+	dirty := storage.SuperHiveUnsafe{Reason: "注册表事务日志回放失败：damaged"}
+	if code, args := errs.Code(dirty); code != "storageErr.superHive.dirty" || args["reason_code"] != "errPhrase.hiveReplayFailed" {
+		t.Fatalf("SuperHiveUnsafe dirty code=%q args=%+v", code, args)
+	}
+	foreignSys := SuperCloneForeign{MAC: "aabbccddeeff", LUN: 0, Want: "cfgB", Saving: false}
+	if code, args := errs.Code(foreignSys); code != "storageErr.superCloneForeign.boot" || args["disk_code"] != "errPhrase.bareSystemDisk" {
+		t.Fatalf("SuperCloneForeign system code=%q args=%+v", code, args)
 	}
 }
 

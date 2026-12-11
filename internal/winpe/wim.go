@@ -12,6 +12,8 @@ import (
 	"os"
 	"strconv"
 	"unicode/utf16"
+
+	"github.com/tianwei/diskless/internal/control/errs"
 )
 
 // WIMInfo 是一个 WIM 文件里第一个映像的版本信息。
@@ -39,10 +41,10 @@ func ReadWIMInfo(path string) (WIMInfo, error) {
 	defer f.Close()
 	header := make([]byte, wimHeaderSize)
 	if _, err := io.ReadFull(f, header); err != nil {
-		return WIMInfo{}, fmt.Errorf("不是 WIM 文件：读不到头部")
+		return WIMInfo{}, errs.Tag(fmt.Errorf("不是 WIM 文件：读不到头部"), "apiErr.4511cfa0e5", nil)
 	}
 	if string(header[:8]) != wimMagic {
-		return WIMInfo{}, fmt.Errorf("不是 WIM 文件：魔数不符")
+		return WIMInfo{}, errs.Tag(fmt.Errorf("不是 WIM 文件：魔数不符"), "apiErr.47bf255853", nil)
 	}
 	images := int(binary.LittleEndian.Uint32(header[0x2C:]))
 	// XML 资源头在 0x48：前 7 字节是大小，第 8 字节是标志，随后偏移与原始大小。
@@ -52,11 +54,11 @@ func ReadWIMInfo(path string) (WIMInfo, error) {
 	}
 	offset := binary.LittleEndian.Uint64(header[0x50:])
 	if size == 0 || size > maxWIMXML {
-		return WIMInfo{}, fmt.Errorf("WIM 的 XML 元数据大小异常（%d 字节）", size)
+		return WIMInfo{}, errs.Tag(fmt.Errorf("WIM 的 XML 元数据大小异常（%d 字节）", size), "apiErr.2877df5e34", map[string]string{"a0": fmt.Sprintf("%d", size)})
 	}
 	raw := make([]byte, size)
 	if _, err := f.ReadAt(raw, int64(offset)); err != nil {
-		return WIMInfo{}, fmt.Errorf("读不到 WIM 的 XML 元数据：%w", err)
+		return WIMInfo{}, errs.Tag(fmt.Errorf("读不到 WIM 的 XML 元数据：%w", err), "apiErr.659d71f046", map[string]string{"a0": fmt.Sprintf("%s", err)})
 	}
 	info, err := parseWIMXML(decodeUTF16(raw))
 	if err != nil {
@@ -94,12 +96,12 @@ type wimXML struct {
 	} `xml:"IMAGE"`
 }
 
-var errNoWindowsVersion = errors.New("WIM 里没有 Windows 版本信息，不是可用的 WinPE")
+var errNoWindowsVersion = errs.Tag(errors.New("WIM 里没有 Windows 版本信息，不是可用的 WinPE"), "apiErr.600350e8e0", nil)
 
 func parseWIMXML(data []byte) (WIMInfo, error) {
 	var doc wimXML
 	if err := xml.Unmarshal(bytes.TrimSpace(data), &doc); err != nil {
-		return WIMInfo{}, fmt.Errorf("WIM 的 XML 元数据无法解析：%w", err)
+		return WIMInfo{}, errs.Tag(fmt.Errorf("WIM 的 XML 元数据无法解析：%w", err), "apiErr.a59af9a44b", map[string]string{"a0": fmt.Sprintf("%s", err)})
 	}
 	if len(doc.Images) == 0 {
 		return WIMInfo{}, errNoWindowsVersion
@@ -141,10 +143,10 @@ func archName(code string) string {
 // 条目是否正确只有真机引导能证明，这里只拦明显传错的文件。
 func ValidateBCD(data []byte) error {
 	if len(data) < 4096 {
-		return fmt.Errorf("BCD 文件太小（%d 字节），不是启动配置数据", len(data))
+		return errs.Tag(fmt.Errorf("BCD 文件太小（%d 字节），不是启动配置数据", len(data)), "apiErr.e11b713a73", map[string]string{"a0": fmt.Sprintf("%d", len(data))})
 	}
 	if string(data[:4]) != "regf" {
-		return fmt.Errorf("不是 BCD 文件：启动配置数据是注册表配置单元，应以 regf 开头")
+		return errs.Tag(fmt.Errorf("不是 BCD 文件：启动配置数据是注册表配置单元，应以 regf 开头"), "apiErr.be28953f46", nil)
 	}
 	return nil
 }

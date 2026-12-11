@@ -3,6 +3,7 @@ import {render,screen,waitFor} from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import {afterEach,expect,it,vi} from 'vitest';
 import {api} from '../lib/api.js';
+import i18n from '../i18n.js';
 import {StoreProvider} from './store.jsx';
 import {ConfirmProvider} from './overlay.jsx';
 import {InstallationDetails} from './installation.jsx';
@@ -112,4 +113,13 @@ it('CentOS 安装详情显示真实系统名和 Anaconda 日志', async()=>{
     await screen.findByText(`log ${name}`);
   }
   expect(screen.queryByText(/Ubuntu/)).toBeNull();
+});
+
+it('放弃安装和标题跟着语言走', async () => {
+  await i18n.changeLanguage('en');
+  setup();
+  expect(await screen.findByRole('button', { name: 'Abandon installation' })).toBeTruthy();
+  expect(screen.queryByRole('button', { name: '放弃安装' })).toBeNull();
+  expect(screen.getByText('ISO installation')).toBeTruthy();
+  expect(screen.queryByText('ISO 安装')).toBeNull();
 });

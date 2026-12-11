@@ -15,6 +15,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/tianwei/diskless/internal/control/errs"
 	"github.com/tianwei/diskless/internal/storage"
 )
 
@@ -28,9 +29,11 @@ type Handler struct {
 
 // wireError 承载跨节点的类型化错误：kind 告诉客户端还原成哪种错误，其余信息放在字段里。
 type wireError struct {
-	Error string `json:"error"`
-	Kind  string `json:"kind,omitempty"`
-	LUN   int    `json:"lun,omitempty"`
+	Error string            `json:"error"`
+	Code  string            `json:"code,omitempty"`
+	Args  map[string]string `json:"args,omitempty"`
+	Kind  string            `json:"kind,omitempty"`
+	LUN   int               `json:"lun,omitempty"`
 	// super_hive_unsafe 的拒绝原因，见 storage.SuperHiveUnsafe。
 	FastStartup bool   `json:"fast_startup,omitempty"`
 	Reason      string `json:"reason,omitempty"`
@@ -159,7 +162,8 @@ func (h Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if err != nil {
-		we := wireError{Error: err.Error()}
+		code, args := errs.Code(err)
+		we := wireError{Error: err.Error(), Code: code, Args: args}
 		var missing storage.SuperSessionMissing
 		if errors.As(err, &missing) {
 			we.Kind = "super_session_missing"
@@ -219,6 +223,9 @@ func (c Client) call(ctx context.Context, method string, in, dst any) error {
 			}
 			if we.Kind == "super_hive_unsafe" {
 				return storage.SuperHiveUnsafe{FastStartup: we.FastStartup, Reason: we.Reason}
+			}
+			if we.Code != "" {
+				return errs.Tag(errors.New(we.Error), we.Code, we.Args)
 			}
 			return errors.New(we.Error)
 		}

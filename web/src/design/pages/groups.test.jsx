@@ -3,6 +3,7 @@ import { render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { api } from '../../lib/api.js';
+import i18n from '../../i18n.js';
 import { StoreProvider } from '../store.jsx';
 import { ConfirmProvider } from '../overlay.jsx';
 import { PageGroups } from './groups.jsx';
@@ -419,5 +420,14 @@ describe('分组页', () => {
     expect(screen.queryByRole('button', { name: '确认' })).toBeNull();
     await userEvent.click(screen.getByRole('button', { name: '知道了' }));
     expect(deleteGroup).not.toHaveBeenCalled();
+  });
+
+  it('文案跟着当前语言走', async () => {
+    await i18n.changeLanguage('en');
+    renderPage();
+    expect(await screen.findByRole('button', { name: 'New group' })).toBeTruthy();
+    expect(await screen.findByText('No groups')).toBeTruthy();
+    expect(screen.queryByRole('button', { name: '新建分组' })).toBeNull();
+    expect(screen.queryByText('暂无分组')).toBeNull();
   });
 });

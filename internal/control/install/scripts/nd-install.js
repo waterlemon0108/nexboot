@@ -22,7 +22,7 @@ function lastLines(out){var lines=String(out||'').split(/\r?\n/),keep=[];for(var
 function gib(n){return (Number(n)/1073741824).toFixed(2)+' GiB';}
 function http(){var h;try{h=new ActiveXObject('MSXML2.ServerXMLHTTP.6.0');h.setTimeouts(15000,15000,30000,30000);}catch(e){h=new ActiveXObject('WinHttp.WinHttpRequest.5.1');h.SetTimeouts(15000,15000,30000,30000);}return h;}
 function json(v){return '"'+String(v).replace(/\\/g,'\\\\').replace(/"/g,'\\"').replace(/\r/g,'\\r').replace(/\n/g,'\\n').replace(/[^\x20-\x7e]/g,function(c){return '\\u'+('0000'+c.charCodeAt(0).toString(16)).slice(-4);})+'"';}
-function report(phase,progress,message){var h=http();h.open('POST',cfg.base+'report',false);h.setRequestHeader('Content-Type','application/json');h.send('{"attempt":'+cfg.attempt+',"phase":'+json(phase)+',"progress":'+progress+',"message":'+json(message)+'}');if(h.status<200||h.status>=300)throw Error('Server did not accept installation state ('+h.status+')');}
+function report(phase,progress,message,code){var h=http();h.open('POST',cfg.base+'report',false);h.setRequestHeader('Content-Type','application/json');h.send('{"attempt":'+cfg.attempt+',"phase":'+json(phase)+',"progress":'+progress+',"message":'+json(message)+(code?',"message_code":'+json(code):'')+'}');if(h.status<200||h.status>=300)throw Error('Server did not accept installation state ('+h.status+')');}
 function download(name,dest){command(quote(dir+'\\curl.exe')+' --fail --silent --show-error --retry 3 --connect-timeout 15 --max-time 3600 -o '+quote(dest)+' '+quote(cfg.base+name));}
 function uploadLogs(){
  command(quote(dir+'\\curl.exe')+' --fail --silent --max-time 60 --data-binary @'+quote(log)+' '+quote(cfg.base+'log/console.log'));
@@ -92,7 +92,7 @@ try{
  if(matches.length!==1)throw Error('Installation disk identity is missing or ambiguous; local disks were not modified');
  if(fs.DriveExists('W:')||fs.DriveExists('S:'))throw Error('Installation drive letters W: or S: are already used; local disks were not modified');
  var hwid=bootNIC();
- report('installing',10,'已唯一确认服务端安装盘，正在安装 Windows');
+ report('installing',10,'已唯一确认服务端安装盘，正在安装 Windows','install.report.windowsInstalling');
  write(dir+'\\nd-partition.txt','select disk '+matches[0].Index+'\r\nattributes disk clear readonly\r\nonline disk noerr\r\nclean\r\nconvert gpt\r\ncreate partition efi size=260\r\nformat quick fs=fat32 label=System\r\nassign letter=S\r\ncreate partition msr size=16\r\ncreate partition primary\r\nformat quick fs=ntfs label=Windows\r\nassign letter=W\r\n');
  command('diskpart /s '+quote(dir+'\\nd-partition.txt'));
  WScript.Echo('[2/5] 正在展开 Windows 安装文件，此步骤可能需要较长时间。');
@@ -101,7 +101,7 @@ try{
  if(cfg.wimsize&&Number(got)!==Number(cfg.wimsize))throw Error('Windows 安装文件没有下载完整（收到 '+gib(got)+'，应为 '+gib(cfg.wimsize)+'），多半是下载途中服务器重启或网络中断。请确认服务器内存充足、服务稳定后，在镜像页对这次安装点「重试」。');
  command('dism /Apply-Image /ImageFile:W:\\nd-install.wim /Index:'+cfg.index+' /ApplyDir:W:\\');
  fs.DeleteFile('W:\\nd-install.wim',true);
- report('installing',65,'Windows 文件已安装，正在准备启动网卡');
+ report('installing',65,'Windows 文件已安装，正在准备启动网卡','install.report.windowsAdapting');
  WScript.Echo('[3/5] 正在配置启动网卡和无盘启动。');
  if(fs.FolderExists('X:\\nddrivers'))command('dism /Image:W:\\ /Add-Driver /Driver:X:\\nddrivers /Recurse');
  command('cscript //nologo '+quote(dir+'\\ndnic.js')+' host '+quote(hwid)+' '+quote(cfg.busloc||'')+' '+quote(dir+'\\nd-host.ini'));
@@ -119,7 +119,7 @@ try{
  command('bcdboot W:\\Windows /s S: /f UEFI');
  if(!fs.FolderExists('S:\\EFI\\Boot'))fs.CreateFolder('S:\\EFI\\Boot');
  fs.CopyFile('W:\\Windows\\Boot\\EFI\\bootmgfw.efi','S:\\EFI\\Boot\\bootx64.efi',true);
- report('initializing',90,'Windows 启动配置已完成，即将重启进行首次系统初始化');
+ report('initializing',90,'Windows 启动配置已完成，即将重启进行首次系统初始化','install.report.windowsReady');
  WScript.Echo('[5/5] 安装准备完成，即将自动重启。初始化完成后会自动关机，请在任务中心查看结果。');
  try{uploadLogs();}catch(e){}
  WScript.Quit(0);

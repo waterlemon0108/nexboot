@@ -6,6 +6,7 @@ import { api } from '../../lib/api.js';
 import { StoreProvider, useStore } from '../store.jsx';
 import { ConfirmProvider } from '../overlay.jsx';
 import { PageModels, ModelAdapt } from './models.jsx';
+import i18n from '../../i18n.js';
 
 const list = items => ({ items });
 const model = { id: 'h-1', name: 'VMware E1000', nic_label: '8086:100F', platform: 'efi', terminals: 2, status: 'failed', boot_failed: 1, boot_ok: 0, boot_waiting: 1, points: [] };
@@ -47,7 +48,7 @@ describe('机型', () => {
     });
     renderPage({ profileId: 'h-1', adapt: true, sourceConfigId: 'source-config', sourceTerminalId: 'source-terminal' });
     await screen.findByRole('option', { name: /来源配置/ });
-    expect(screen.getByLabelText('目标系统配置').value).toBe('source-config');
+    await waitFor(() => expect(screen.getByLabelText('目标系统配置').value).toBe('source-config'));
     expect(screen.getByLabelText('关机客户机').value).toBe(terminalID);
     if (state === 'online') expect(screen.getByText('请先关闭来源客户机「来源客户机」，再打开适配。')).toBeTruthy();
     expect(submit).not.toHaveBeenCalled();
@@ -653,5 +654,46 @@ describe('机型', () => {
     await userEvent.click(screen.getByRole('button', { name: '关闭' }));
     expect(await screen.findByRole('button', { name: '详情' })).toBeTruthy();
     expect(screen.getByLabelText('当前路由').textContent).toBe('{"page":"models","params":{}}');
+  });
+
+  it('机型页文案跟着当前语言走', async () => {
+    await i18n.changeLanguage('en');
+    renderPage();
+    expect(await screen.findByRole('columnheader', { name: 'Windows clients' })).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'Driver packs' })).toBeTruthy();
+    expect(screen.getByText('Boot failed')).toBeTruthy();
+    expect(screen.queryByRole('columnheader', { name: 'Windows 客户机' })).toBeNull();
+    expect(screen.queryByRole('button', { name: '驱动包' })).toBeNull();
+    expect(screen.queryByText('开机失败')).toBeNull();
+  });
+
+  it('英文界面下同步提交报缺驱动及历史记录不可用原因均按英文匹配与显示', async () => {
+    await i18n.changeLanguage('en');
+    const err = new Error('Upload a matching signed NIC driver pack on the hardware-model page, then try again.');
+    err.code = 'taskErr.pe.stage.driver';
+    stub({
+      adaptModel: async () => { throw err; },
+      getModel: async () => ({
+        ...model,
+        terminal_list: [{ id: 't-1', name: '测试客户机', mac: '00:50:56:00:00:01', state: 'offline' }],
+        reduction_list: [{
+          id: 'a-gone', reduction_id: 'gone', reduction_name: '',
+          unavailable: '还原点已不存在', unavailable_code: 'models.unavailable.point',
+          source: 'adapted', task_id: '', created_at: '2026-10-07T04:00:00Z',
+        }],
+      }),
+    });
+    renderPage();
+    await userEvent.click(await screen.findByRole('button', { name: 'Details' }));
+    expect(await screen.findByText('The restore point no longer exists')).toBeTruthy();
+    expect(screen.queryByText('还原点已不存在')).toBeNull();
+    await userEvent.click(screen.getByRole('button', { name: 'Close' }));
+
+    await userEvent.click(screen.getByRole('button', { name: `Full adaptation ${model.name}` }));
+    await screen.findByRole('option', { name: /测试客户机/ });
+    await userEvent.selectOptions(screen.getByLabelText('Target system config'), 'c-1');
+    await userEvent.type(screen.getByLabelText('Restore point name'), 'en-adapt');
+    await userEvent.click(screen.getByRole('button', { name: 'Start adaptation' }));
+    expect(await screen.findByRole('button', { name: 'Upload a matching driver pack' })).toBeTruthy();
   });
 });

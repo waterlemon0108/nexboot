@@ -6,7 +6,7 @@ import { api } from '../../lib/api.js';
 import { StoreProvider } from '../store.jsx';
 import { ConfirmProvider } from '../overlay.jsx';
 import { PageServers } from './servers.jsx';
-
+import i18n from '../../i18n.js';
 
 const STATUS = (over = {}) => ({
   config: { backup_pool: '', enabled: false, schedule: '', ...(over.config || {}) },
@@ -146,9 +146,9 @@ describe('集群节点', () => {
     });
     renderPage();
     const list = await screen.findByTestId('cluster-nodes');
-    await waitFor(() => expect(within(list).getAllByText('DHCP').length).toBeGreaterThan(0));
+    await waitFor(() => expect(within(list).getAllByText('DHCP / PXE 引导').length).toBeGreaterThan(0));
     const headers = Array.from(list.querySelectorAll('thead th'));
-    expect(headers.map(h => h.textContent)).toContain('DHCP');
+    expect(headers.map(h => h.textContent)).toContain('DHCP / PXE 引导');
     // 表头列数 = 每行单元格数，才谈得上对齐
     for (const tr of list.querySelectorAll('tbody tr')) {
       const cells = Array.from(tr.querySelectorAll('td'));
@@ -965,5 +965,20 @@ describe('集群节点 · 添加节点', () => {
     renderPage();
     await user.click(await screen.findByRole('button', { name: /添加节点/ }));
     expect(await screen.findByText(/没有发现|未发现/)).toBeTruthy();
+  });
+});
+
+describe('服务器页', () => {
+  afterEach(() => vi.restoreAllMocks());
+
+  it('列表文案跟着当前语言走', async () => {
+    await i18n.changeLanguage('en');
+    vi.spyOn(api, 'listClusterNodes').mockResolvedValue({ items: [], total: 0 });
+    vi.spyOn(api, 'listClusterServices').mockResolvedValue({ nodes: [] });
+    vi.spyOn(api, 'listClusterBackups').mockResolvedValue({ nodes: [], total: 0, protected: 0 });
+    vi.spyOn(api, 'getBackupStatus').mockResolvedValue(STATUS());
+    renderPage();
+    expect(await screen.findByText('Backup status for the nodes is not available yet')).toBeTruthy();
+    expect(screen.queryByText('还读不到各节点的备份状态')).toBeNull();
   });
 });

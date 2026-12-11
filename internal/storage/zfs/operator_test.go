@@ -35,6 +35,13 @@ func TestOperatorMessageSaysWhatToDo(t *testing.T) {
 			if strings.Contains(got, "usage:") || strings.Contains(got, "zfs [") {
 				t.Fatalf("raw command text leaked to the operator: %q", got)
 			}
+			detail, ok := OperatorDetail(tc.err)
+			if !ok || detail.Code == "" || detail.Message != got {
+				t.Fatalf("OperatorDetail = %+v ok=%v, message %q", detail, ok, got)
+			}
+			if tc.name == "挂载目录不空" && detail.Args["dir"] != "/ndiskless/data" {
+				t.Fatalf("dir = %#v", detail.Args)
+			}
 		})
 	}
 }

@@ -28,7 +28,7 @@ func (s *Service) SessionByToken(ctx context.Context, token string) (domain.Inst
 		return sess, err
 	}
 	if !sess.Active() && sess.Phase != "ready" {
-		return sess, errs.NotFound("安装会话已结束")
+		return sess, errs.Tag(errs.NotFound("安装会话已结束"), "apiErr.e743963b09", nil)
 	}
 	return sess, nil
 }
@@ -42,14 +42,15 @@ func (s *Service) File(ctx context.Context, token, name string) (pe.PEFile, erro
 		return pe.PEFile{Name: name, Content: body}, nil
 	}
 	if !sess.Active() {
-		return pe.PEFile{}, errs.NotFound("安装会话已结束")
+		return pe.PEFile{}, errs.Tag(errs.NotFound("安装会话已结束"), "apiErr.e743963b09", nil)
 	}
 	if name == "media.iso" {
 		return pe.PEFile{Name: name, Path: filepath.Join(sess.MediaDir, "media.iso")}, nil
 	}
 	if name == "" || strings.Contains(name, "..") || strings.ContainsAny(name, "\\\x00") || filepath.IsAbs(name) {
-		return pe.PEFile{}, errs.NotFound("安装文件不存在")
+		return pe.PEFile{}, errs.Tag(errs.NotFound("安装文件不存在"), "apiErr.1888169a57", nil)
 	}
+
 	// Runtime returns the exact allowlist; directory traversal and arbitrary host files are never served.
 	files, err := s.media(ctx, sess)
 	if err != nil {
@@ -61,7 +62,7 @@ func (s *Service) File(ctx context.Context, token, name string) (pe.PEFile, erro
 	if path, ok := files.Files[name]; ok {
 		return pe.PEFile{Name: name, Path: path}, nil
 	}
-	return pe.PEFile{}, errs.NotFound("安装文件不存在")
+	return pe.PEFile{}, errs.Tag(errs.NotFound("安装文件不存在"), "apiErr.1888169a57", nil)
 }
 
 var allowedLogs = map[string]bool{"console.log": true, "install.log": true, "dism.log": true, "setupact.log": true, "subiquity.log": true, "anaconda.log": true, "storage.log": true, "program.log": true, "iscsi.log": true}
@@ -84,13 +85,13 @@ func (s *Service) SaveLog(ctx context.Context, token, name string, r io.Reader) 
 		return err
 	}
 	if !sess.Active() {
-		return errs.Conflict("安装任务已结束，不能继续上传安装日志")
+		return sayConflict("安装任务已结束，不能继续上传安装日志", "installErr.uploadEnded", nil)
 	}
 	if !allowedLogs[name] {
-		return errs.Invalid("不支持该安装日志名称")
+		return sayInvalid("不支持该安装日志名称", "installErr.badLogName", nil)
 	}
 	if sess.MediaDir == "" {
-		return errs.Conflict("安装资源尚未准备好")
+		return sayConflict("安装资源尚未准备好", "installErr.resourcesNotReady", nil)
 	}
 	dir := filepath.Join(sess.MediaDir, "logs")
 	if err := os.MkdirAll(dir, 0700); err != nil {
@@ -101,7 +102,7 @@ func (s *Service) SaveLog(ctx context.Context, token, name string, r io.Reader) 
 		return err
 	}
 	if len(b) > 16<<20 {
-		return errs.Invalid("安装日志超过 16 MiB，请缩小日志后重试")
+		return sayInvalid("安装日志超过 16 MiB，请缩小日志后重试", "installErr.logTooLarge", nil)
 	}
 	f, err := os.CreateTemp(dir, "log-")
 	if err != nil {
@@ -120,7 +121,7 @@ func (s *Service) SaveLog(ctx context.Context, token, name string, r io.Reader) 
 }
 func (s *Service) TaskLog(ctx context.Context, taskID, name string) (pe.PEFile, error) {
 	if !allowedLogs[name] {
-		return pe.PEFile{}, errs.NotFound("安装日志不存在")
+		return pe.PEFile{}, errs.Tag(errs.NotFound("安装日志不存在"), "apiErr.2a9ef674f8", nil)
 	}
 	all, err := s.Store.InstallSessions().List(ctx)
 	if err != nil {
@@ -130,7 +131,7 @@ func (s *Service) TaskLog(ctx context.Context, taskID, name string) (pe.PEFile, 
 		if sess.TaskID == taskID {
 			p := filepath.Join(sess.MediaDir, "logs", name)
 			if _, err := os.Stat(p); err != nil {
-				return pe.PEFile{}, errs.NotFound("安装日志尚未上传")
+				return pe.PEFile{}, errs.Tag(errs.NotFound("安装日志尚未上传"), "apiErr.a43ae3150c", nil)
 			}
 			b, err := os.ReadFile(p)
 			if err != nil {
@@ -139,7 +140,7 @@ func (s *Service) TaskLog(ctx context.Context, taskID, name string) (pe.PEFile, 
 			return pe.PEFile{Name: name, Content: redactDiagnosticLog(name, s.redact(sess, b))}, nil
 		}
 	}
-	return pe.PEFile{}, errs.NotFound("安装任务不存在")
+	return pe.PEFile{}, errs.Tag(errs.NotFound("安装任务不存在"), "apiErr.ea3d216064", nil)
 }
 
 type Source struct {
@@ -155,7 +156,7 @@ type Sources struct {
 func (s *Service) Sources(ctx context.Context) (Sources, error) {
 	out := Sources{Items: []Source{}}
 	if s.ImportDir == nil {
-		return out, errs.Invalid("请先创建存储池：上传和导入的文件存放在存储池的 imports 目录")
+		return out, sayInvalid("请先创建存储池：上传和导入的文件存放在存储池的 imports 目录", "installErr.needPool", nil)
 	}
 	dir, err := s.ImportDir(ctx)
 	if err != nil {
@@ -226,10 +227,10 @@ func (s *Service) CleanupLocalInstallation(ctx context.Context, req storage.Inst
 	defer s.mu.Unlock()
 	if s.NodeID == "" || req.NodeID != s.NodeID || !regexp.MustCompile(`^install-[0-9a-f]{16}$`).MatchString(req.ID) ||
 		!regexp.MustCompile(`^[0-9A-F]{12}$`).MatchString(req.MAC) || (req.ImageID != "" && req.ImageID != "iso_"+strings.TrimPrefix(req.ID, "install-")) {
-		return errs.Invalid("安装资源清理目标不匹配")
+		return sayInvalid("安装资源清理目标不匹配", "installErr.cleanupMismatch", nil)
 	}
 	if s.FilesDir == nil {
-		return errs.Invalid("当前节点尚未配置安装文件目录")
+		return sayInvalid("当前节点尚未配置安装文件目录", "installErr.noFilesDir", nil)
 	}
 	return s.cleanupInstallationResources(ctx, domain.InstallSession{ID: req.ID, MAC: req.MAC, ImageID: req.ImageID, Password: req.Password, Token: req.Token})
 }
@@ -241,7 +242,7 @@ func (s *Service) cleanupInstallationResources(ctx context.Context, sess domain.
 	}
 	for _, mac := range active {
 		if storage.NormalizeMAC(mac) == sess.MAC {
-			return errs.Conflict("请先关闭安装客户机「" + sess.MAC + "」，再重试结束安装")
+			return sayConflict("请先关闭安装客户机「"+sess.MAC+"」，再重试结束安装", "installErr.closeClient", map[string]string{"mac": sess.MAC})
 		}
 	}
 	if err := s.Host.CleanupInstallation(ctx, storage.InstallationDiskReq{ID: sess.ID, MAC: sess.MAC, SizeBytes: sess.SizeBytes}); err != nil {

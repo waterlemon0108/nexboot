@@ -58,10 +58,13 @@ func TestTaskLogMissingEverywhereSaysSoAndSkipsOfflineNodes(t *testing.T) {
 		t.Fatal(err)
 	}
 	c := ClusterTasks{Store: st, NodeID: "self", Token: "cluster-secret", LocalTaskLog: func(context.Context, string, string) (pe.PEFile, error) {
-		return pe.PEFile{}, errs.NotFound("安装日志尚未上传")
+		return pe.PEFile{}, errs.Tag(errs.NotFound("安装日志尚未上传"), "apiErr.missing.task", nil)
 	}}
 	_, err = c.TaskLog(ctx, "task-install_image-1", "console.log")
 	if !errs.IsNotFound(err) || !strings.Contains(err.Error(), "安装日志尚未上传") || !strings.Contains(err.Error(), "gone") || strings.Contains(err.Error(), "dial") {
 		t.Fatalf("err = %v", err)
+	}
+	if code, args := errs.Code(err); code != "apiErr.33de62e649" || args["a0_code"] != "apiErr.missing.task" {
+		t.Fatalf("offline task log error must embed localErr code: code=%q args=%#v", code, args)
 	}
 }

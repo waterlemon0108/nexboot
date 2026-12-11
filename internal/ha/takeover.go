@@ -8,6 +8,8 @@ import (
 	"os"
 	"strings"
 	"time"
+
+	"github.com/tianwei/diskless/internal/control/errs"
 )
 
 // 会越过更合适节点的接任要拒绝，但只拒绝一次。拒绝条件（对端目录更新、健康写入者仍在、本机副本缺数据集）
@@ -89,6 +91,16 @@ func (p answeredPeer) who() string {
 	return "对端"
 }
 
+func (p answeredPeer) embedWho(args map[string]string, key string) {
+	args[key] = p.who()
+	if p.status.NodeID != "" {
+		args[key+"_code"] = "errPhrase.peerNode"
+		args[key+"_args"] = fmt.Sprintf(`{"id":%q}`, p.status.NodeID)
+		return
+	}
+	args[key+"_code"] = "errPhrase.peer"
+}
+
 // takeoverPlan 是 settleTakeover 对继续进行的激活所作的决定。
 type takeoverPlan struct {
 	// report 在接任遗留了问题时设置。
@@ -117,7 +129,7 @@ func (c *Controller) settleTakeover(ctx context.Context, answered []answeredPeer
 			err := c.standAside(to, mine, missing)
 			if c.yieldVIP() {
 				c.rememberYield()
-				err = fmt.Errorf("%w；虚 IP 已让出，由它接手", err)
+				err = errs.Tag(fmt.Errorf("%w；虚 IP 已让出，由它接手", err), "apiErr.b1049cd85a", errs.ErrArgs("a0", err))
 			}
 			return takeoverPlan{}, err
 		}
@@ -131,10 +143,12 @@ func (c *Controller) settleTakeover(ctx context.Context, answered []answeredPeer
 		theirs, cause = c.catchUpFrom(ctx, src, mine, len(missing) > 0)
 		if errors.Is(cause, ErrWriterServing) {
 			// 探测到请求之间写入者收回了 VIP：它活着且在主事，此时接任会出现两个写入者。
-			err := fmt.Errorf("%s仍持有虚 IP 并在提供服务，本节点不接任", src.who())
+			servingArgs := map[string]string{}
+			src.embedWho(servingArgs, "a0")
+			err := errs.Tag(fmt.Errorf("%s仍持有虚 IP 并在提供服务，本节点不接任", src.who()), "apiErr.44f5214391", servingArgs)
 			if c.yieldVIP() {
 				c.rememberYield()
-				err = fmt.Errorf("%w；虚 IP 已让出，由它接手", err)
+				err = errs.Tag(fmt.Errorf("%w；虚 IP 已让出，由它接手", err), "apiErr.b1049cd85a", errs.ErrArgs("a0", err))
 			}
 			return takeoverPlan{}, err
 		}
@@ -144,7 +158,7 @@ func (c *Controller) settleTakeover(ctx context.Context, answered []answeredPeer
 		// 追平要几分钟，VIP 几分钟内就可能移走；没有 VIP 的写入者谁也连不到。
 		if held && !c.HoldsVIP() {
 			c.callOff(ctx, plan.writer)
-			return takeoverPlan{}, errors.New("追平目录期间虚 IP 已移到别的节点，本节点不接任")
+			return takeoverPlan{}, errs.Tag(errors.New("追平目录期间虚 IP 已移到别的节点，本节点不接任"), "apiErr.f5c7b2c050", nil)
 		}
 		missing, mine = c.incomplete(ctx, answered), c.mark(ctx)
 	}
@@ -169,12 +183,23 @@ func (c *Controller) settleTakeover(ctx context.Context, answered []answeredPeer
 func (c *Controller) standAside(to answeredPeer, mine string, missing []string) error {
 	switch {
 	case len(missing) > 0:
-		return fmt.Errorf("本节点的目录不完整（缺少 %s 的数据集），先让%s接任", strings.Join(missing, "、"), to.who())
+		args := map[string]string{"a0": strings.Join(missing, "、")}
+		to.embedWho(args, "a1")
+		return errs.Tag(fmt.Errorf("本节点的目录不完整（缺少 %s 的数据集），先让%s接任", strings.Join(missing, "、"), to.who()), "apiErr.9e9180ff3c", args)
 	case c.CatalogueMark != nil && markNewer(to.status.Mark, mine):
-		return fmt.Errorf("本节点的目录落后于%s（本机同步到 %s，对端到 %s），不接任：接任会丢掉它已有的改动",
-			to.who(), markClock(mine), markClock(to.status.Mark))
+		args := map[string]string{"a1": markClock(mine), "a2": markClock(to.status.Mark)}
+		if markTime(mine) <= 0 {
+			args["a1_code"] = "errPhrase.noRecord"
+		}
+		if markTime(to.status.Mark) <= 0 {
+			args["a2_code"] = "errPhrase.noRecord"
+		}
+		to.embedWho(args, "a0")
+		return errs.Tag(fmt.Errorf("本节点的目录落后于%s（本机同步到 %s，对端到 %s），不接任：接任会丢掉它已有的改动", to.who(), markClock(mine), markClock(to.status.Mark)), "apiErr.a247b46b62", args)
 	default:
-		return fmt.Errorf("%s仍是健康的主机，本节点不接任，以免丢掉它刚确认的改动", to.who())
+		args := map[string]string{}
+		to.embedWho(args, "a0")
+		return errs.Tag(fmt.Errorf("%s仍是健康的主机，本节点不接任，以免丢掉它刚确认的改动", to.who()), "apiErr.223ab8ac2d", args)
 	}
 }
 
@@ -232,7 +257,10 @@ func (c *Controller) catchUpFrom(ctx context.Context, src answeredPeer, mine str
 			return target, err
 		case err != nil:
 			c.logf("the writer could not stamp a final round; catching up to what it holds", "peer", src.who(), "error", err.Error())
-			unchecked = fmt.Errorf("%s没能打出最后一轮，它上一轮之后的改动无从核对：%w", src.who(), err)
+			uncheckedArgs := map[string]string{}
+			src.embedWho(uncheckedArgs, "a0")
+			errs.EmbedArg(uncheckedArgs, "a1", err)
+			unchecked = errs.Tag(fmt.Errorf("%s没能打出最后一轮，它上一轮之后的改动无从核对：%w", src.who(), err), "apiErr.2df7484b70", uncheckedArgs)
 		case final != "":
 			target = final
 		}
@@ -242,9 +270,11 @@ func (c *Controller) catchUpFrom(ctx context.Context, src answeredPeer, mine str
 		return target, unchecked
 	}
 	if c.CatchUp == nil {
-		return target, errors.New("本节点没有直接拉取目录的通道")
+		return target, errs.Tag(errors.New("本节点没有直接拉取目录的通道"), "apiErr.8aeaab8623", nil)
 	}
-	c.setPhase("catching-up", fmt.Sprintf("正在从%s追平目录，追平后接任（最多 %d 分钟）", src.who(), int(handoverDeadline.Minutes())))
+	catchArgs := map[string]string{"minutes": fmt.Sprintf("%d", int(handoverDeadline.Minutes()))}
+	src.embedWho(catchArgs, "who")
+	c.setPhaseCoded("catching-up", fmt.Sprintf("正在从%s追平目录，追平后接任（最多 %d 分钟）", src.who(), int(handoverDeadline.Minutes())), "ha.takeover.catchingUp", catchArgs)
 	cctx, cancel := context.WithTimeout(ctx, handoverDeadline)
 	defer cancel()
 	if err := c.CatchUp(cctx, src.client, target); err != nil {
@@ -363,18 +393,24 @@ func (c *Controller) rememberYield() {
 // TakeoverState 向在该节点打开控制台的运维说明：持有 VIP 的节点为何还不是写入者。
 type TakeoverState struct {
 	// Phase 为 "refused" 或 "catching-up"，无可说明时为 ""。
-	Phase  string    `json:"phase,omitempty"`
-	Reason string    `json:"reason,omitempty"`
-	Since  time.Time `json:"since,omitempty"`
+	Phase      string            `json:"phase,omitempty"`
+	Reason     string            `json:"reason,omitempty"`
+	ReasonCode string            `json:"reason_code,omitempty"`
+	ReasonArgs map[string]string `json:"reason_args,omitempty"`
+	Since      time.Time         `json:"since,omitempty"`
 }
 
 // takeoverStateFresh 是拒绝信息值得展示的时长。自愈循环每 15 秒重试，更早的已不代表现状。
 const takeoverStateFresh = time.Minute
 
 func (c *Controller) setPhase(phase, reason string) {
+	c.setPhaseCoded(phase, reason, "", nil)
+}
+
+func (c *Controller) setPhaseCoded(phase, reason, code string, args map[string]string) {
 	c.stateMu.Lock()
 	defer c.stateMu.Unlock()
-	c.takeover = TakeoverState{Phase: phase, Reason: reason, Since: c.now()}
+	c.takeover = TakeoverState{Phase: phase, Reason: reason, ReasonCode: code, ReasonArgs: args, Since: c.now()}
 }
 
 // Takeover 报告本节点上一次接任尝试的结果。

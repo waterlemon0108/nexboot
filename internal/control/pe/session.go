@@ -121,7 +121,7 @@ func (s SessionService) StartProbe(ctx context.Context, terminalID string, req P
 		}
 	}
 	if err != nil {
-		_ = s.Fail(ctx, res.SessionID, "准备客户机网卡检查驱动失败："+err.Error())
+		_ = s.FailCoded(ctx, res.SessionID, "准备客户机网卡检查驱动失败："+err.Error(), "taskErr.pe.probeDriver", errs.ErrArgs("detail", err))
 		return StartResult{}, err
 	}
 	return res, nil
@@ -131,15 +131,15 @@ func (s SessionService) StartProbe(ctx context.Context, terminalID string, req P
 func (s SessionService) start(ctx context.Context, terminal domain.Terminal, mode domain.PEMode, taskType domain.TaskType, envID, targetIQN string, lun int) (StartResult, error) {
 	who := terminalLabel(terminal)
 	if _, err := s.Store.InstallSessions().ActiveByMAC(ctx, storage.NormalizeMAC(terminal.MAC)); err == nil {
-		return StartResult{}, errs.Conflict("客户机「" + who + "」正在从 ISO 创建镜像，请先完成或取消安装任务")
+		return StartResult{}, errs.Tag(errs.Conflict("客户机「"+who+"」正在从 ISO 创建镜像，请先完成或取消安装任务"), "apiErr.f0c08d7960", map[string]string{"a0": fmt.Sprintf("%s", who)})
 	} else if !errs.IsNotFound(err) {
 		return StartResult{}, err
 	}
 	if terminal.State == domain.TerminalStateOnline {
-		return StartResult{}, errs.Conflict(fmt.Sprintf("请先关闭客户机「%s」，关机后再开始", who))
+		return StartResult{}, errs.Tag(errs.Conflict(fmt.Sprintf("请先关闭客户机「%s」，关机后再开始", who)), "apiErr.3251ccdec2", map[string]string{"a0": fmt.Sprintf("%s", who)})
 	}
 	if active, err := s.Store.PESessions().ActiveByTerminal(ctx, terminal.ID); err == nil && !s.expired(active) {
-		return StartResult{}, errs.Conflict(fmt.Sprintf("客户机「%s」已有进行中的 WinPE 任务，请等它结束或超时", who))
+		return StartResult{}, errs.Tag(errs.Conflict(fmt.Sprintf("客户机「%s」已有进行中的 WinPE 任务，请等它结束或超时", who)), "apiErr.ec1f36eb26", map[string]string{"a0": fmt.Sprintf("%s", who)})
 	}
 	env, err := s.chooseEnv(ctx, terminal, envID)
 	if err != nil {
@@ -181,7 +181,7 @@ func (s SessionService) start(ctx context.Context, terminal domain.Terminal, mod
 		return StartResult{}, err
 	}
 	task.Status = domain.TaskStatusRunning
-	task.Message = "等待客户机开机进入 WinPE"
+	task.Note("taskMsg.adapt.waitBoot", "等待客户机开机进入 WinPE", nil)
 	_ = s.Store.Tasks().Update(ctx, task)
 	return StartResult{TaskID: task.ID, SessionID: sess.ID}, nil
 }
@@ -198,13 +198,13 @@ func (s SessionService) Active(ctx context.Context, terminalID string) (domain.P
 		return domain.PESession{}, false, err
 	}
 	if sess.State == domain.PEStatePreparing {
-		return domain.PESession{}, false, errs.Conflict("正在准备客户机维护环境，请等任务显示引导客户机后再开机")
+		return domain.PESession{}, false, errs.Tag(errs.Conflict("正在准备客户机维护环境，请等任务显示引导客户机后再开机"), "apiErr.2ce70be24d", nil)
 	}
 	if sess.State == domain.PEStateFinalizing {
-		return domain.PESession{}, false, errs.Conflict("客户机正在保存机型适配还原点，请等任务完成后再开机")
+		return domain.PESession{}, false, errs.Tag(errs.Conflict("客户机正在保存机型适配还原点，请等任务完成后再开机"), "apiErr.d57c6f1726", nil)
 	}
 	if s.expired(sess) {
-		_ = s.fail(ctx, sess, s.timeoutMessage())
+		_ = s.failTimeout(ctx, sess)
 		return domain.PESession{}, false, nil
 	}
 	return sess, true, nil
@@ -299,7 +299,7 @@ func (s SessionService) File(ctx context.Context, token, name, platform string) 
 			return PEFile{}, err
 		}
 		if _, ok := env.Files[name]; !ok {
-			return PEFile{}, errs.NotFound("该适配环境没有 " + name)
+			return PEFile{}, errs.Tag(errs.NotFound("该适配环境没有 "+name), "apiErr.4272e1eddb", map[string]string{"a0": fmt.Sprintf("%s", name)})
 		}
 		return s.environmentFile(ctx, env, name, name)
 	case "ndpe.ini":
@@ -342,11 +342,11 @@ func (s SessionService) File(ctx context.Context, token, name, platform string) 
 		}
 		var index int
 		if _, err := fmt.Sscanf(name, "drivers/%04d", &index); err != nil || index < 0 || index >= len(files) {
-			return PEFile{}, errs.NotFound("驱动文件不存在")
+			return PEFile{}, errs.Tag(errs.NotFound("驱动文件不存在"), "apiErr.cb0c230495", nil)
 		}
 		return PEFile{Name: fmt.Sprintf("nd-file-%04d", index), Path: filepath.Join(dir, filepath.FromSlash(files[index]))}, nil
 	}
-	return PEFile{}, errs.NotFound("没有这个文件")
+	return PEFile{}, errs.Tag(errs.NotFound("没有这个文件"), "apiErr.503c36a118", nil)
 }
 
 func (s SessionService) environmentFile(ctx context.Context, env domain.WinPEEnv, name, file string) (PEFile, error) {
@@ -385,9 +385,9 @@ func (s SessionService) MarkBooted(ctx context.Context, token string) error {
 		return err
 	}
 	if task, err := s.Store.Tasks().Get(ctx, sess.TaskID); err == nil {
-		task.Message = "客户机已进入 WinPE，正在执行"
+		task.Note("taskMsg.adapt.booted", "客户机已进入 WinPE，正在执行", nil)
 		if sess.Mode == domain.PEModeAdapt {
-			task.Message = "生成配置：客户机已进入WinPE，正在生成网卡模板并自检"
+			task.Note("taskMsg.adapt.generate", "生成配置：客户机已进入WinPE，正在生成网卡模板并自检", nil)
 		}
 		task.Progress = 50
 		_ = s.Store.Tasks().Update(ctx, task)
@@ -412,18 +412,26 @@ func (s SessionService) Complete(ctx context.Context, token string, result PERes
 			msg = "WinPE 里的步骤失败，未给出原因"
 		}
 		hints := map[string]string{"network": "请检查客户机网络和启动网卡驱动后重试", "boot": "请检查客户机网络启动和镜像恢复环境，关闭Secure Boot后重试", "environment": "请先查看任务详情中的环境检查日志，按具体失败原因处理后重试", "disk": "请检查客户机到存储节点的网络连接", "driver": "请到机型页上传匹配的已签名网卡驱动包后重试", "adapter": "请先查看任务详情中的网卡识别结果和DISM日志后重试", "registry": "请在任务详情查看网卡配置自检与DISM日志后重试", "identity": "请上传匹配的网卡驱动包后重新取证"}
-		return s.fail(ctx, sess, fmt.Sprintf("%s：客户机在 WinPE 的%s阶段失败：%s；日志见任务详情", hints[result.Stage], result.Stage, msg))
+		text := fmt.Sprintf("客户机在 WinPE 的%s阶段失败：%s；日志见任务详情", result.Stage, msg)
+		code := "taskErr.pe.stage.other"
+		if hint := hints[result.Stage]; hint != "" {
+			text = hint + "：" + text
+			code = "taskErr.pe.stage." + result.Stage
+		}
+		args := map[string]string{"stage": result.Stage, "detail": msg}
+		embedPEDetail(args, msg)
+		return s.failCoded(ctx, sess, text, code, args)
 	}
 	if s.OnDone != nil {
 		if err := s.OnDone(ctx, sess, result); err != nil {
 			if errors.Is(err, ErrFinalizing) {
 				return nil
 			}
-			if failed := s.fail(ctx, sess, err.Error()); failed != nil {
+			if failed := s.failErr(ctx, sess, err); failed != nil {
 				return failed
 			}
 			if sess.Mode == domain.PEModeIdentity {
-				return errs.Conflict("客户机网卡身份未能保存，请在任务详情查看失败原因后重新取证：" + err.Error())
+				return errs.Tag(errs.Conflict("客户机网卡身份未能保存，请在任务详情查看失败原因后重新取证："+err.Error()), "apiErr.a06794ed43", errs.ErrArgs("a0", err))
 			}
 			return nil
 		}
@@ -446,7 +454,7 @@ func (s SessionService) SaveLog(ctx context.Context, token, name string, r io.Re
 		return err
 	}
 	if !logNames[name] {
-		return errs.Invalid("不接受这个日志文件名")
+		return errs.Tag(errs.Invalid("不接受这个日志文件名"), "apiErr.54ae97488f", nil)
 	}
 	filesDir, err := s.FilesDir(ctx)
 	if err != nil {
@@ -461,7 +469,7 @@ func (s SessionService) SaveLog(ctx context.Context, token, name string, r io.Re
 		return err
 	}
 	if len(data) > maxLogBytes {
-		return errs.Invalid("日志超过 16MB")
+		return errs.Tag(errs.Invalid("日志超过 16MB"), "apiErr.742618142b", nil)
 	}
 	_, err = writeFileAtomic(filepath.Join(dir, name), data)
 	return err
@@ -470,7 +478,7 @@ func (s SessionService) SaveLog(ctx context.Context, token, name string, r io.Re
 // TaskLog 给已登录的操作者读取任务日志；不使用已结束会话的一次性令牌。
 func (s SessionService) TaskLog(ctx context.Context, taskID, name string) (PEFile, error) {
 	if !logNames[name] {
-		return PEFile{}, errs.Invalid("不接受这个日志文件名")
+		return PEFile{}, errs.Tag(errs.Invalid("不接受这个日志文件名"), "apiErr.54ae97488f", nil)
 	}
 	sess, err := s.Store.PESessions().ByTask(ctx, taskID)
 	if err != nil {
@@ -483,7 +491,7 @@ func (s SessionService) TaskLog(ctx context.Context, taskID, name string) (PEFil
 	file := filepath.Join(dir, "pe-sessions", sess.ID, "logs", name)
 	if _, err := os.Stat(file); err != nil {
 		if os.IsNotExist(err) {
-			return PEFile{}, errs.NotFound("该任务尚无「" + name + "」日志")
+			return PEFile{}, errs.Tag(errs.NotFound("该任务尚无「"+name+"」日志"), "apiErr.9002a5d916", map[string]string{"a0": fmt.Sprintf("%s", name)})
 		}
 		return PEFile{}, err
 	}
@@ -509,7 +517,7 @@ func (s SessionService) ExpireStale(ctx context.Context) (int, error) {
 			continue
 		}
 		if s.expired(sess) {
-			if err := s.fail(ctx, sess, s.timeoutMessage()); err == nil {
+			if err := s.failTimeout(ctx, sess); err == nil {
 				n++
 			}
 		}
@@ -537,9 +545,18 @@ func (s SessionService) RunExpirer(ctx context.Context, interval time.Duration) 
 
 // InUseDescription 说明哪个进行中的会话在用这份环境，没有则为空；供删除环境前检查。
 func (s SessionService) InUseDescription(ctx context.Context, envID string) string {
+	who, _ := s.InUseClient(ctx, envID)
+	if who == "" {
+		return ""
+	}
+	return fmt.Sprintf("客户机「%s」的 WinPE 任务", who)
+}
+
+// InUseClient 返回正在使用该环境的客户机标识，没有则为空。
+func (s SessionService) InUseClient(ctx context.Context, envID string) (string, error) {
 	active, err := s.Store.PESessions().ListActive(ctx)
 	if err != nil {
-		return ""
+		return "", nil
 	}
 	for _, sess := range active {
 		if sess.EnvID != envID && sess.BCDID != envID {
@@ -549,9 +566,9 @@ func (s SessionService) InUseDescription(ctx context.Context, envID string) stri
 		if t, err := s.Store.Terminals().Get(ctx, sess.TerminalID); err == nil {
 			who = terminalLabel(t)
 		}
-		return fmt.Sprintf("客户机「%s」的 WinPE 任务", who)
+		return who, nil
 	}
-	return ""
+	return "", nil
 }
 
 // InUse 适配 EnvService.InUse 的签名。
@@ -569,7 +586,7 @@ func (s SessionService) bcdFor(ctx context.Context, env domain.WinPEEnv) (domain
 		return domain.WinPEEnv{}, err
 	}
 	if len(list) == 0 {
-		return domain.WinPEEnv{}, errs.Invalid("这份 WinPE 没有自带启动配置（BCD）：请在镜像详情上传用 New-NdPeBCD.ps1 生成的 BCD")
+		return domain.WinPEEnv{}, errs.Tag(errs.Invalid("这份 WinPE 没有自带启动配置（BCD）：请在镜像详情上传用 New-NdPeBCD.ps1 生成的 BCD"), "apiErr.f29b73fa50", nil)
 	}
 	return list[0], nil
 }
@@ -582,7 +599,7 @@ func (s SessionService) chooseEnv(ctx context.Context, terminal domain.Terminal,
 			return domain.WinPEEnv{}, err
 		}
 		if env.Kind == domain.WinPEEnvBCD {
-			return domain.WinPEEnv{}, errs.Invalid("BCD 不是 WinPE 环境")
+			return domain.WinPEEnv{}, errs.Tag(errs.Invalid("BCD 不是 WinPE 环境"), "apiErr.176e0da27b", nil)
 		}
 		return env, nil
 	}
@@ -618,13 +635,23 @@ func (s SessionService) chooseEnvForImage(ctx context.Context, imageID string) (
 		return adk[0], nil
 	}
 	hint := "镜像没有恢复环境，请在镜像详情上传 ADK 生成的 WinPE 包"
+	hintCode := "errPhrase.peNoEnv"
+	hintSub := map[string]string{}
 	if imageName != "" {
 		hint = fmt.Sprintf("镜像「%s」没有恢复环境，请在镜像详情上传 ADK 生成的 WinPE 包", imageName)
+		hintCode = "errPhrase.peNoEnvNamed"
+		hintSub["name"] = imageName
 	}
 	if extractErr != nil {
 		hint += "（" + extractErr.Error() + "）"
+		subRaw, _ := json.Marshal(hintSub)
+		wrapSub := map[string]string{"base": "", "base_code": hintCode, "base_args": string(subRaw)}
+		errs.EmbedArg(wrapSub, "cause", extractErr)
+		raw, _ := json.Marshal(wrapSub)
+		return domain.WinPEEnv{}, errs.Tag(errs.Invalid("没有可用的 WinPE："+hint), "apiErr.b5354a4227", map[string]string{"a0": hint, "a0_code": "errPhrase.peWithCause", "a0_args": string(raw)})
 	}
-	return domain.WinPEEnv{}, errs.Invalid("没有可用的 WinPE：" + hint)
+	raw, _ := json.Marshal(hintSub)
+	return domain.WinPEEnv{}, errs.Tag(errs.Invalid("没有可用的 WinPE："+hint), "apiErr.b5354a4227", map[string]string{"a0": hint, "a0_code": hintCode, "a0_args": string(raw)})
 }
 
 func (s SessionService) renderINI(sess domain.PESession, terminal domain.Terminal) string {
@@ -673,26 +700,49 @@ func (s SessionService) activeByToken(ctx context.Context, token string) (domain
 
 func (s SessionService) activeByTokenLocked(ctx context.Context, token string) (domain.PESession, error) {
 	if token == "" {
-		return domain.PESession{}, errs.NotFound("会话不存在")
+		return domain.PESession{}, errs.Tag(errs.NotFound("会话不存在"), "apiErr.2d98325ea8", nil)
 	}
 	sess, err := s.Store.PESessions().ByToken(ctx, token)
 	if err != nil {
-		return domain.PESession{}, errs.NotFound("会话不存在")
+		return domain.PESession{}, errs.Tag(errs.NotFound("会话不存在"), "apiErr.2d98325ea8", nil)
 	}
 	if sess.State != domain.PEStatePending && sess.State != domain.PEStateBooted {
-		return domain.PESession{}, errs.NotFound("会话已结束")
+		return domain.PESession{}, errs.Tag(errs.NotFound("会话已结束"), "apiErr.494cf1abc9", nil)
 	}
 	if s.expired(sess) {
-		_ = s.fail(ctx, sess, s.timeoutMessage())
-		return domain.PESession{}, errs.NotFound("会话已超时")
+		_ = s.failTimeout(ctx, sess)
+		return domain.PESession{}, errs.Tag(errs.NotFound("会话已超时"), "apiErr.fc08ea5516", nil)
 	}
 	return sess, nil
 }
 
 func (s SessionService) fail(ctx context.Context, sess domain.PESession, msg string) error {
+	return s.failCoded(ctx, sess, msg, "", nil)
+}
+
+func (s SessionService) failErr(ctx context.Context, sess domain.PESession, err error) error {
+	if err == nil {
+		return nil
+	}
+	code, args := errs.Code(err)
+	return s.failCoded(ctx, sess, err.Error(), code, args)
+}
+
+func (s SessionService) failTimeout(ctx context.Context, sess domain.PESession) error {
+	mins := fmt.Sprintf("%d", int(s.ttl().Minutes()))
+	return s.failCoded(ctx, sess, s.timeoutMessage(), "taskErr.pe.timeout", map[string]string{"minutes": mins})
+}
+
+func (s SessionService) failWith(ctx context.Context, sess domain.PESession, msg, code string) error {
+	return s.failCoded(ctx, sess, msg, code, nil)
+}
+
+func (s SessionService) failCoded(ctx context.Context, sess domain.PESession, msg, code string, args map[string]string) error {
 	if s.OnFailure != nil {
 		if err := s.OnFailure(ctx, sess); err != nil {
 			msg += "; 清理适配盘失败，请联系管理员：" + err.Error()
+			// 清理失败接在原句后面，整句不再套模板。
+			code, args = "", nil
 		}
 	}
 	sess.State = domain.PEStateFailed
@@ -707,7 +757,11 @@ func (s SessionService) fail(ctx context.Context, sess domain.PESession, msg str
 	if err != nil {
 		return err
 	}
-	return s.runner().Fail(ctx, task, fmt.Errorf("%s", msg))
+	cause := error(fmt.Errorf("%s", msg))
+	if code != "" {
+		cause = tasks.Coded(code, msg, args)
+	}
+	return s.runner().Fail(ctx, task, cause)
 }
 
 func (s SessionService) timeoutMessage() string {
@@ -806,11 +860,64 @@ func (s SessionService) StartIdentity(ctx context.Context, terminalID string) (S
 }
 
 func (s SessionService) Fail(ctx context.Context, sessionID, message string) error {
+	return s.FailCoded(ctx, sessionID, message, "", nil)
+}
+
+func (s SessionService) FailCoded(ctx context.Context, sessionID, message, code string, args map[string]string) error {
 	completeMu.Lock()
 	defer completeMu.Unlock()
 	session, err := s.Store.PESessions().Get(ctx, sessionID)
 	if err != nil {
 		return err
 	}
-	return s.fail(ctx, session, message)
+	return s.failCoded(ctx, session, message, code, args)
+}
+
+var peFixedDetailCodes = map[string]string{
+	"WinPE 里的步骤失败，未给出原因":                                     "taskErr.pe.detail.noReason",
+	"恢复环境无法连接服务器，请检查网络和启动网卡驱动":                               "taskErr.pe.detail.rc10",
+	"未找到适配系统盘，请检查客户机与存储节点的连接":                                "taskErr.pe.detail.rc11",
+	"安装网卡驱动失败，请上传匹配的已签名驱动包":                                  "taskErr.pe.detail.rc12",
+	"没有找到启动网卡，请上传匹配的驱动包":                                     "taskErr.pe.detail.rc13",
+	"DISM未生成网卡接口，请检查任务DISM日志":                                "taskErr.pe.detail.rc14",
+	"加载离线SYSTEM注册表失败，请重试适配":                                  "taskErr.pe.detail.rc15",
+	"卸载离线SYSTEM注册表失败，未保存还原点":                                 "taskErr.pe.detail.rc16",
+	"加载镜像SOFTWARE注册表失败，请在任务详情查看reg load错误":                   "taskErr.pe.detail.rc17",
+	"卸载镜像版本信息失败，未保存还原点":                                      "taskErr.pe.detail.rc18",
+	"无法读取镜像CurrentBuildNumber，请在任务详情检查系统版本信息":                "taskErr.pe.detail.rc19",
+	"Windows版本超出当前恢复环境的兼容上限，请在任务详情核对Windows/WinPE版本，确认支持后重试": "taskErr.pe.detail.rc20",
+	"读取启动网卡位置属性失败，请查看任务日志并重新适配":                              "taskErr.pe.detail.locRead",
+	"启动网卡位置属性格式不正确，请查看任务日志并重新适配":                             "taskErr.pe.detail.locFormat",
+	"未取得启动网卡完整身份，请上传匹配的网卡驱动":                                 "taskErr.pe.detail.incompleteId",
+	"DISM接口缺少NetLuidIndex":                                   "taskErr.pe.detail.noLuid",
+	"没有空闲网卡类实例":                                              "taskErr.pe.detail.noClassSlot",
+	"离线Windows中找不到启动网卡的已发布INF":                               "taskErr.pe.detail.noPublishedInf",
+	"设备实例、类实例或LUID自检失败":                                      "taskErr.pe.detail.selfCheckId",
+	"网卡Linkage自检失败":                                          "taskErr.pe.detail.selfCheckLinkage",
+}
+
+func embedPEDetail(args map[string]string, msg string) {
+	if code := peFixedDetailCodes[msg]; code != "" {
+		args["detail_code"] = code
+		return
+	}
+	prefixes := []struct {
+		prefix string
+		code   string
+		argKey string
+	}{
+		{"WinPE引导失败，iPXE错误码 ", "taskErr.pe.detail.ipxeBoot", "errno"},
+		{"步骤退出码 ", "taskErr.pe.detail.exitCode", "code"},
+		{"DISM未绑定协议：", "taskErr.pe.detail.unboundProto", "proto"},
+		{"启动驱动文件不存在：", "taskErr.pe.detail.missingSys", "path"},
+	}
+	for _, p := range prefixes {
+		if rest, ok := strings.CutPrefix(msg, p.prefix); ok {
+			args["detail_code"] = p.code
+			if raw, err := json.Marshal(map[string]string{p.argKey: rest}); err == nil {
+				args["detail_args"] = string(raw)
+			}
+			return
+		}
+	}
 }

@@ -153,8 +153,8 @@ func TestImageAlarmNamesTheImageAndWhatIsWrong(t *testing.T) {
 		ImageID: "ubuntu", Level: domain.HealthWarn,
 		Items: []domain.HealthCheckItem{
 			{Name: "partition_style", Level: domain.HealthOK, Detail: "GPT"},
-			{Name: "iscsi_boot", Level: domain.HealthWarn, Detail: "内核参数没有 iscsi_auto"},
-			{Name: "bcd", Level: domain.HealthWarn, Detail: "未找到 BCD"},
+			{Name: "iscsi_boot", Level: domain.HealthWarn, Detail: "内核参数没有 iscsi_auto", DetailCode: "health.item.iscsi_boot.incomplete"},
+			{Name: "bcd", Level: domain.HealthWarn, Detail: "未找到 BCD", DetailCode: "health.item.bcd.missing"},
 		},
 	}}, map[string]string{"ubuntu": "Ubuntu 22"})
 	if len(conds) != 1 {
@@ -163,6 +163,9 @@ func TestImageAlarmNamesTheImageAndWhatIsWrong(t *testing.T) {
 	c := conds[0]
 	if c.Resource != "Ubuntu 22" || c.Message != "镜像 Ubuntu 22 体检有 2 项需要处理：内核参数没有 iscsi_auto；未找到 BCD" {
 		t.Fatalf("cond = %#v", c)
+	}
+	if !strings.Contains(c.MessageArgs["clauses"], "health.item.iscsi_boot.incomplete") || !strings.Contains(c.MessageArgs["clauses"], "health.item.bcd.missing") {
+		t.Fatalf("clauses = %s", c.MessageArgs["clauses"])
 	}
 	if strings.Contains(c.Message, "GPT") {
 		t.Fatal("passing items do not belong in the alarm")
@@ -233,7 +236,7 @@ func TestDefaultAlarmRulesFallBackToUsableThresholds(t *testing.T) {
 // 库与池不一致（如手工删了快照）要通过告警展示出来，否则开机时才会暴露。
 func TestConsistencyAlarmsSpeakInOperatorTerms(t *testing.T) {
 	conds := consistencyAlarmConditions(ops.ConsistencyReport{OK: false, Issues: []ops.ConsistencyIssue{
-		{Kind: ops.IssueMissingSnapshot, Ref: "cfg_r1", Detail: "配置「教学一班」的还原点 @r1 快照不存在，用它开机会失败"},
+		{Kind: ops.IssueMissingSnapshot, Ref: "cfg_r1", Detail: "配置「教学一班」的还原点 @r1 快照不存在，用它开机会失败", DetailCode: "alarm.consistency.missing_point", DetailArgs: map[string]string{"name": "教学一班", "point": "@r1"}},
 		{Kind: ops.IssueMissingDataset, Ref: "win11", Detail: "镜像「win11」的数据集不存在，该镜像已无法使用"},
 		{Kind: ops.IssueOrphanDataset, Ref: "leftover", Detail: "数据集 leftover 不属于任何镜像或配置"},
 		{Kind: ops.IssueOrphanSnapshot, Ref: "img@--head--", Detail: "快照 img@--head-- 不属于任何还原点"},
@@ -246,6 +249,9 @@ func TestConsistencyAlarmsSpeakInOperatorTerms(t *testing.T) {
 		bySeverity[c.Severity]++
 		if c.Message == "" || c.Resource == "" {
 			t.Fatalf("condition says nothing actionable: %#v", c)
+		}
+		if c.Resource == "cfg_r1" && (c.MessageCode != "alarm.consistency.missing_point" || c.MessageArgs["point"] != "@r1" || c.Type != "库与池不一致") {
+			t.Fatalf("condition = %#v", c)
 		}
 		if !strings.Contains(c.Key, "consistency") {
 			t.Fatalf("key %q must not collide with other sources", c.Key)
@@ -260,6 +266,19 @@ func TestConsistencyAlarmsSpeakInOperatorTerms(t *testing.T) {
 func TestConsistencyAlarmsAreSilentWhenTheTwoSidesAgree(t *testing.T) {
 	if conds := consistencyAlarmConditions(ops.ConsistencyReport{OK: true}); len(conds) != 0 {
 		t.Fatalf("conditions = %#v", conds)
+	}
+}
+
+func TestBackupAlarmPreservesTaskErrorCode(t *testing.T) {
+	conds := backupAlarmConditions(ops.BackupStatus{
+		Task: &domain.Task{
+			Status:    domain.TaskStatusFailed,
+			Error:     "存储池空间不足",
+			ErrorCode: "taskErr.zfs.noSpace",
+		},
+	})
+	if len(conds) != 1 || conds[0].MessageArgs["error_code"] != "taskErr.zfs.noSpace" {
+		t.Fatalf("backup alarm must preserve inner task error code: %#v", conds)
 	}
 }
 
@@ -345,6 +364,16 @@ func TestReplicationAlarmRule(t *testing.T) {
 	}
 	if conds[0].Severity != "warn" || conds[0].Type != "复制滞后" || !strings.Contains(conds[0].Message, "http://a:8080") || !strings.Contains(conds[0].Message, "short read") {
 		t.Fatalf("cond = %#v", conds[0])
+	}
+	if conds[0].MessageCode != "alarm.replication.lag_error" || conds[0].MessageArgs["value_code"] != "alarm.replication.seconds" || conds[0].MessageArgs["n"] != "600" || conds[0].MessageArgs["value"] != "600 秒未同步" {
+		t.Fatalf("cond = %#v", conds[0])
+	}
+
+	never := ops.ReplicationStatus{Targets: []ops.ReplicationTarget{{Target: "http://b:8080"}}}
+	rule = ReplicationAlarmRule(func(context.Context) (ops.ReplicationStatus, error) { return never, nil }, 5*time.Minute)
+	conds, err = rule.Eval(context.Background())
+	if err != nil || len(conds) != 1 || conds[0].MessageArgs["value_code"] != "alarm.replication.never" || conds[0].MessageArgs["value"] != "从未同步成功" || conds[0].Message != "目录复制滞后：对端 http://b:8080 从未同步成功" {
+		t.Fatalf("never = %#v err=%v", conds, err)
 	}
 
 	fresh := now.Add(-time.Minute)

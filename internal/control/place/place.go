@@ -12,6 +12,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/tianwei/diskless/internal/control/errs"
 	"github.com/tianwei/diskless/internal/storage"
 	"github.com/tianwei/diskless/internal/storage/remote"
 	"github.com/tianwei/diskless/internal/store"
@@ -295,10 +296,10 @@ func (r *Router) NamedHosts(ctx context.Context, ids []string) ([]Placed, error)
 		}
 		srv, err := r.Store.Servers().Get(ctx, id)
 		if err != nil {
-			return nil, fmt.Errorf("请先恢复身份层所在节点「%s」再重试清理：%w", id, err)
+			return nil, errs.Tag(fmt.Errorf("请先恢复身份层所在节点「%s」再重试清理：%w", id, err), "apiErr.0b24b1f756", map[string]string{"a0": fmt.Sprintf("%s", id), "a1": fmt.Sprintf("%s", err)})
 		}
 		if srv.APIURL == "" {
-			return nil, fmt.Errorf("请先配置身份层所在节点「%s」的API地址再重试", id)
+			return nil, errs.Tag(fmt.Errorf("请先配置身份层所在节点「%s」的API地址再重试", id), "apiErr.dc0d827c0d", map[string]string{"a0": fmt.Sprintf("%s", id)})
 		}
 		out = append(out, Placed{Agent: r.dial(srv), ServerID: id, Portal: srv.PortalIP, Remote: true, Healthy: r.fresh(srv)})
 	}

@@ -14,6 +14,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/tianwei/diskless/internal/control/errs"
 	"github.com/tianwei/diskless/internal/storage"
 	"github.com/tianwei/diskless/internal/storage/zfs"
 )
@@ -98,7 +99,7 @@ func (h ReplicationHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	case strings.HasSuffix(r.URL.Path, "/inventory"):
 		inv, err := h.Source.ListGUIDs(r.Context(), h.Root)
 		if zfs.IsNotExist(err) {
-			http.Error(w, "主机还没有数据池，暂无可复制的内容；请在「存储池管理」里给主机建数据池", http.StatusServiceUnavailable)
+			writePlainCoded(w, http.StatusServiceUnavailable, "apiErr.repl.noDataPool", "主机还没有数据池，暂无可复制的内容；请在「存储池管理」里给主机建数据池")
 			return
 		}
 		if err != nil {
@@ -229,7 +230,7 @@ func (r *idleReader) Read(b []byte) (int, error) {
 	n, err := r.body.Read(b)
 	timer.Stop()
 	if err != nil && r.fired.Load() {
-		err = fmt.Errorf("对端 %s 没有数据发来，复制流已放弃：%w", r.idle, err)
+		err = errs.Tag(fmt.Errorf("对端 %s 没有数据发来，复制流已放弃：%w", r.idle, err), "apiErr.433b4089cb", map[string]string{"a0": fmt.Sprintf("%s", r.idle), "a1": fmt.Sprintf("%s", err)})
 	}
 	return n, err
 }
@@ -262,8 +263,14 @@ func (p Peer) get(ctx context.Context, path string) (*http.Response, error) {
 	}
 	if resp.StatusCode != http.StatusOK {
 		body, _ := io.ReadAll(io.LimitReader(resp.Body, 512))
+		code := resp.Header.Get("Nexboot-Error-Code")
 		_ = resp.Body.Close()
-		return nil, fmt.Errorf("对端 %s 返回 %d: %s", p.BaseURL, resp.StatusCode, strings.TrimSpace(string(body)))
+		err := errs.Tag(fmt.Errorf("对端 %s 返回 %d: %s", p.BaseURL, resp.StatusCode, strings.TrimSpace(string(body))), "apiErr.35e465251f", map[string]string{"a0": fmt.Sprintf("%s", p.BaseURL), "a1": fmt.Sprintf("%d", resp.StatusCode), "a2": fmt.Sprintf("%s", strings.TrimSpace(string(body)))})
+
+		if code != "" {
+			return nil, errs.Tag(err, code, nil)
+		}
+		return nil, err
 	}
 	return resp, nil
 }

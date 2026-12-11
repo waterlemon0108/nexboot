@@ -1,19 +1,21 @@
 // 后端 User 只有 { ID, Username, CreatedAt }，没有后端支撑的列和页签一律不做。
 import React from 'react';
+import { useTranslation } from 'react-i18next';
 import { Icons } from '../icons.jsx';
 import { useStore } from '../store.jsx';
 import { Modal, useConfirm } from '../overlay.jsx';
 import { Field, SearchBox, Select, TableState, Pager } from '../primitives.jsx';
 import { api } from '../../lib/api.js';
 import { useResource, useMutation, usePaged } from '../../lib/hooks.js';
+import { textFromCode } from '../../lib/text.js';
 import { HACard } from '../ha.jsx';
 const { useState, useEffect } = React;
 
-const NET_STATUS = {
-  same:    { chip: "emerald", text: "同网段" },
-  relay:   { chip: "amber",   text: "跨网段·中继" },
-  blocked: { chip: "rose",    text: "不通" },
-  unknown: { chip: "",        text: "无法判定" },
+const NET_CHIP = {
+  same: "emerald",
+  relay: "amber",
+  blocked: "rose",
+  unknown: "",
 };
 
 const getImportDir = (settings) => (settings && (settings.import_dir || settings.ImportDir)) || "";
@@ -21,6 +23,7 @@ const GiB = 1024 ** 3;
 const fmtGiB = (b) => `${(Number(b || 0) / GiB).toFixed(1)} GiB`;
 
 function PageSettings() {
+  const { t } = useTranslation();
   const store = useStore();
   const conf = useConfirm();
   const [q, setQ] = useState("");
@@ -42,41 +45,41 @@ function PageSettings() {
   const openPassword = (u) => { setForm({ id: u.id, username: u.username, old_password: "", new_password: "" }); setModal("password"); };
 
   const doAdd = async () => {
-    if (!form.username?.trim()) { store.toast("请输入用户名", "err"); return; }
-    if (!form.password || form.password.length < 6) { store.toast("初始密码至少 6 位", "err"); return; }
+    if (!form.username?.trim()) { store.toast(t("settings.needUsername"), "err"); return; }
+    if (!form.password || form.password.length < 6) { store.toast(t("settings.passwordMin6"), "err"); return; }
     if (await run(() => api.createUser({ username: form.username.trim(), password: form.password }),
-      `用户 ${form.username.trim()} 已创建`, { reload: load, errMsg: "创建失败" })) setModal(null);
+      t("settings.userCreated", { name: form.username.trim() }), { reload: load, errMsg: t("settings.createFailed") })) setModal(null);
   };
   const doRename = async () => {
-    if (!form.username?.trim()) { store.toast("请输入用户名", "err"); return; }
+    if (!form.username?.trim()) { store.toast(t("settings.needUsername"), "err"); return; }
     if (await run(() => api.updateUser(form.id, { username: form.username.trim() }),
-      "用户名已更新", { reload: load, errMsg: "更新失败" })) setModal(null);
+      t("settings.usernameUpdated"), { reload: load, errMsg: t("settings.updateFailed") })) setModal(null);
   };
   const doPassword = async () => {
-    if (!form.old_password || !form.new_password) { store.toast("请填写原密码与新密码", "err"); return; }
-    if (form.new_password.length < 6) { store.toast("新密码至少 6 位", "err"); return; }
+    if (!form.old_password || !form.new_password) { store.toast(t("settings.needBothPasswords"), "err"); return; }
+    if (form.new_password.length < 6) { store.toast(t("settings.newPasswordMin6"), "err"); return; }
     if (await run(() => api.changeUserPassword(form.id, { old_password: form.old_password, new_password: form.new_password }),
-      `已修改 ${form.username} 的密码`, { errMsg: "修改失败" })) setModal(null);
+      t("settings.passwordChanged", { name: form.username }), { errMsg: t("settings.changeFailed") })) setModal(null);
   };
   const del = async (u) => {
-    const ok = await conf.ask({ title: "删除用户", message: `确定删除用户 ${u.username}？`, danger: true });
+    const ok = await conf.ask({ title: t("settings.deleteUser"), message: t("settings.deleteUserAsk", { name: u.username }), danger: true });
     if (!ok) return;
-    await run(() => api.deleteUser(u.id), "用户已删除", { reload: load, errMsg: "删除失败" });
+    await run(() => api.deleteUser(u.id), t("settings.userDeleted"), { reload: load, errMsg: t("settings.deleteFailed") });
   };
 
   return (
     <div className="fade-in" style={{ display: "flex", flexDirection: "column", gap: 14 }}>
       <div className="card" style={{ padding: "10px 14px", display: "flex", alignItems: "center", gap: 12 }}>
-        <SearchBox value={q} onChange={setQ} placeholder="搜索用户名"/>
-        <span className="chip">{users.length} 用户</span>
+        <SearchBox value={q} onChange={setQ} placeholder={t("settings.searchUsers")}/>
+        <span className="chip">{t("settings.userCount", { n: users.length })}</span>
         <div style={{ flex: 1 }}/>
-        <button className="btn ghost icon" onClick={() => load()} title="立即刷新" aria-label="立即刷新"><Icons.Refresh size={13}/></button>
-        <button className="btn primary" onClick={openAdd}><Icons.Plus size={12}/> 新建用户</button>
+        <button className="btn ghost icon" onClick={() => load()} title={t("settings.refresh")} aria-label={t("settings.refresh")}><Icons.Refresh size={13}/></button>
+        <button className="btn primary" onClick={openAdd}><Icons.Plus size={12}/> {t("settings.newUser")}</button>
       </div>
 
       <div className="card" style={{ padding: 0 }}>
         <table className="t">
-          <thead><tr><th>用户ID</th><th>用户名</th><th className="t-actions">操作</th></tr></thead>
+          <thead><tr><th>{t("settings.userId")}</th><th>{t("settings.username")}</th><th className="t-actions">{t("settings.actions")}</th></tr></thead>
           <tbody>
             {paged.rows.map(u => (
               <tr key={u.id}>
@@ -85,44 +88,44 @@ function PageSettings() {
                   <div className="row" style={{ gap: 8 }}>
                     <div style={{ width: 24, height: 24, borderRadius: "50%", background: u.username === "admin" ? "linear-gradient(135deg,var(--cyan),var(--violet))" : "var(--bg-3)", display: "grid", placeItems: "center", fontSize: 11, fontWeight: 600, color: u.username === "admin" ? "oklch(0.18 0.014 250)" : "var(--fg)" }}>{u.username.charAt(0).toUpperCase()}</div>
                     <span className="mono" style={{ fontWeight: 500 }}>{u.username}</span>
-                    {u.username === currentUsername && <span className="chip cyan">当前</span>}
+                    {u.username === currentUsername && <span className="chip cyan">{t("settings.current")}</span>}
                   </div>
                 </td>
                 <td className="t-actions"><div>
-                  <button className="btn" style={{ padding: "3px 8px" }} onClick={() => openRename(u)}>改名</button>
-                  <button className="btn" style={{ padding: "3px 8px" }} onClick={() => openPassword(u)}><Icons.Key size={11}/> 改密码</button>
-                  {u.username !== "admin" && <button className="btn ghost icon danger" onClick={() => del(u)} title="删除用户" aria-label={`删除用户 ${u.username}`}><Icons.Trash size={12}/></button>}
+                  <button className="btn" style={{ padding: "3px 8px" }} onClick={() => openRename(u)}>{t("settings.rename")}</button>
+                  <button className="btn" style={{ padding: "3px 8px" }} onClick={() => openPassword(u)}><Icons.Key size={11}/> {t("settings.changePassword")}</button>
+                  {u.username !== "admin" && <button className="btn ghost icon danger" onClick={() => del(u)} title={t("settings.deleteUser")} aria-label={t("settings.deleteUserNamed", { name: u.username })}><Icons.Trash size={12}/></button>}
                 </div></td>
               </tr>
             ))}
-            <TableState colSpan={3} loading={loading} error={error} empty={!filtered.length} hint={users.length ? "没有匹配的用户" : "暂无用户"}/>
+            <TableState colSpan={3} loading={loading} error={error} empty={!filtered.length} hint={users.length ? t("settings.noMatchUsers") : t("settings.noUsers")}/>
           </tbody>
         </table>
         <Pager {...paged.pager}/>
       </div>
 
       <div className="hint" style={{ padding: "0 4px" }}>
-        角色权限、菜单管理暂未接入后端，后续版本提供。
+        {t("settings.rolesLater")}
       </div>
 
       {/* 新建 */}
-      <Modal open={modal === "add"} onClose={() => !busy && setModal(null)} title="新建用户" size="sm"
-        footer={<><button className="btn" disabled={busy} onClick={() => setModal(null)}>取消</button><button className="btn primary" disabled={busy} onClick={doAdd}>{busy ? "创建中…" : "创建"}</button></>}>
-        <Field label="用户名" required><input className="input mono" style={{ width: "100%" }} value={form.username || ""} onChange={e => setForm({ ...form, username: e.target.value })} placeholder="operator"/></Field>
-        <Field label="初始密码" required hint="至少 6 位"><input className="input mono" type="password" style={{ width: "100%" }} value={form.password || ""} onChange={e => setForm({ ...form, password: e.target.value })}/></Field>
+      <Modal open={modal === "add"} onClose={() => !busy && setModal(null)} title={t("settings.newUser")} size="sm"
+        footer={<><button className="btn" disabled={busy} onClick={() => setModal(null)}>{t("common.cancel")}</button><button className="btn primary" disabled={busy} onClick={doAdd}>{busy ? t("settings.creating") : t("settings.create")}</button></>}>
+        <Field label={t("settings.username")} required><input className="input mono" style={{ width: "100%" }} value={form.username || ""} onChange={e => setForm({ ...form, username: e.target.value })} placeholder="operator"/></Field>
+        <Field label={t("settings.initialPassword")} required hint={t("settings.min6")}><input className="input mono" type="password" style={{ width: "100%" }} value={form.password || ""} onChange={e => setForm({ ...form, password: e.target.value })}/></Field>
       </Modal>
 
       {/* 改名 */}
-      <Modal open={modal === "rename"} onClose={() => !busy && setModal(null)} title="修改用户名" size="sm"
-        footer={<><button className="btn" disabled={busy} onClick={() => setModal(null)}>取消</button><button className="btn primary" disabled={busy} onClick={doRename}>{busy ? "保存中…" : "保存"}</button></>}>
-        <Field label="用户名" required><input className="input mono" style={{ width: "100%" }} value={form.username || ""} onChange={e => setForm({ ...form, username: e.target.value })}/></Field>
+      <Modal open={modal === "rename"} onClose={() => !busy && setModal(null)} title={t("settings.renameTitle")} size="sm"
+        footer={<><button className="btn" disabled={busy} onClick={() => setModal(null)}>{t("common.cancel")}</button><button className="btn primary" disabled={busy} onClick={doRename}>{busy ? t("settings.saving") : t("settings.save")}</button></>}>
+        <Field label={t("settings.username")} required><input className="input mono" style={{ width: "100%" }} value={form.username || ""} onChange={e => setForm({ ...form, username: e.target.value })}/></Field>
       </Modal>
 
       {/* 改密码 */}
-      <Modal open={modal === "password"} onClose={() => !busy && setModal(null)} title={`修改密码 · ${form.username || ""}`} size="sm"
-        footer={<><button className="btn" disabled={busy} onClick={() => setModal(null)}>取消</button><button className="btn primary" disabled={busy} onClick={doPassword}>{busy ? "提交中…" : "确认"}</button></>}>
-        <Field label="原密码" required><input className="input mono" type="password" style={{ width: "100%" }} value={form.old_password || ""} onChange={e => setForm({ ...form, old_password: e.target.value })}/></Field>
-        <Field label="新密码" required hint="至少 6 位"><input className="input mono" type="password" style={{ width: "100%" }} value={form.new_password || ""} onChange={e => setForm({ ...form, new_password: e.target.value })}/></Field>
+      <Modal open={modal === "password"} onClose={() => !busy && setModal(null)} title={t("settings.passwordTitle", { name: form.username || "" })} size="sm"
+        footer={<><button className="btn" disabled={busy} onClick={() => setModal(null)}>{t("common.cancel")}</button><button className="btn primary" disabled={busy} onClick={doPassword}>{busy ? t("settings.submitting") : t("common.confirm")}</button></>}>
+        <Field label={t("settings.oldPassword")} required><input className="input mono" type="password" style={{ width: "100%" }} value={form.old_password || ""} onChange={e => setForm({ ...form, old_password: e.target.value })}/></Field>
+        <Field label={t("settings.newPassword")} required hint={t("settings.min6")}><input className="input mono" type="password" style={{ width: "100%" }} value={form.new_password || ""} onChange={e => setForm({ ...form, new_password: e.target.value })}/></Field>
       </Modal>
 
       {conf.node}
@@ -147,24 +150,24 @@ function PageSystemParams() {
 // WindowsClientSettings 控制 Windows 客户机开机脚本是否关闭自动更新、自动重启、睡眠和休眠。
 // 普通客户机的更新不会保留，建议通过超管机更新并保存还原点。
 function WindowsClientSettings({ data, loading, reload, store }) {
+  const { t } = useTranslation();
   const { busy, run } = useMutation(store.toast);
   const enforce = !data || data.enforce_windows_policy !== false;
   const toggle = () => run(() => api.saveWindowsPolicy({ enforce: !enforce }),
-    enforce ? "已关闭，下次开机不再强制修改；已写入的设置需在 Windows 中调整" : "已开启，客户机下次正常开机生效", { reload, errMsg: "保存失败" });
+    enforce ? t("settings.winOffToast") : t("settings.winOnToast"), { reload, errMsg: t("settings.saveFailed") });
   return (
     <div className="card" style={{ padding: 0, overflow: "hidden" }}>
       <div className="card-h">
-        <div className="card-title"><Icons.Windows size={14}/> Windows 客户机</div>
-        <span className={`chip ${enforce ? "emerald" : ""}`}>{enforce ? "已开启" : "已关闭"}</span>
+        <div className="card-title"><Icons.Windows size={14}/> {t("settings.winTitle")}</div>
+        <span className={`chip ${enforce ? "emerald" : ""}`}>{enforce ? t("settings.on") : t("settings.off")}</span>
       </div>
       <div style={{ padding: 16 }}>
         <label style={{ display: "flex", alignItems: "center", gap: 8, fontSize: 14, cursor: "pointer" }}>
-          <input type="checkbox" checked={enforce} disabled={busy || loading} onChange={toggle} aria-label="开机时关闭自动更新、自动重启、睡眠和休眠"/>
-          开机时关闭自动更新、自动重启、睡眠和休眠（推荐）
+          <input type="checkbox" checked={enforce} disabled={busy || loading} onChange={toggle} aria-label={t("settings.winAria")}/>
+          {t("settings.winLabel")}
         </label>
         <div className="hint" style={{ marginTop: 6 }}>
-          客户机正常开机时关闭自动更新、睡眠和休眠，并限制登录状态下更新后的自动重启。ISO 安装和首次设置阶段不受此开关控制，进入系统后仍可手动检查更新。
-          要保留系统补丁，请用超管机安装后保存还原点。关闭此开关只停止后续修改，已写入的设置需在 Windows 中手动调整。
+          {t("settings.winHint")}
         </div>
       </div>
     </div>
@@ -174,6 +177,7 @@ function WindowsClientSettings({ data, loading, reload, store }) {
 // ClientNetworkSettings 设置 dnsmasq 服务的网卡，以及分组能否跨网段（交换机做 DHCP 中继的现场）。
 // 打开开关时的确认文案写给网管看；仍有分组依赖时服务端会拒绝关闭，原样显示拒绝信息。
 function ClientNetworkSettings({ store }) {
+  const { t } = useTranslation();
   const { data, loading, error, reload } = useResource(() => api.getNetwork(30), []);
   const { busy, run } = useMutation(store.toast);
   const [confirmOn, setConfirmOn] = useState(false);
@@ -182,17 +186,17 @@ function ClientNetworkSettings({ store }) {
   const goto = store.goto;
   const view = data || {};
   const chosenIface = iface === null ? (view.client_iface_setting || "") : iface;
-  const ifaceOptions = [{ value: "", label: `自动识别${view.client_iface ? `（当前 ${view.client_iface}）` : ""}` }]
-    .concat((view.interfaces || []).map(i => ({ value: i.name, label: `${i.name} · ${(i.addrs || []).join(", ") || "无地址"}` })));
+  const ifaceOptions = [{ value: "", label: view.client_iface ? t("settings.ifaceAutoCurrent", { name: view.client_iface }) : t("settings.ifaceAuto") }]
+    .concat((view.interfaces || []).map(i => ({ value: i.name, label: t("settings.ifaceOption", { name: i.name, addrs: (i.addrs || []).join(", ") || t("settings.noAddress") }) })));
   const save = async (allow) => {
     setSaveError("");
-    const ok = await run(() => api.saveNetwork({ client_iface: chosenIface, allow_cross_subnet: allow }), allow ? "已允许跨网段分组，dnsmasq 改为在所有网卡上接收请求" : "已保存", {
+    const ok = await run(() => api.saveNetwork({ client_iface: chosenIface, allow_cross_subnet: allow }), allow ? t("settings.allowedCross") : t("settings.saved"), {
       reload: () => { setIface(null); reload(); },
-      errMsg: "保存失败",
+      errMsg: t("settings.saveFailed"),
     });
     if (!ok) {
       // 拒绝信息点名了相关分组，要留在卡片上，不能只放在三秒就消失的提示里。
-      try { await api.saveNetwork({ client_iface: chosenIface, allow_cross_subnet: allow }); } catch (e) { setSaveError(e.message || "保存失败"); }
+      try { await api.saveNetwork({ client_iface: chosenIface, allow_cross_subnet: allow }); } catch (e) { setSaveError(e.message || t("settings.saveFailed")); }
     }
     return ok;
   };
@@ -200,55 +204,55 @@ function ClientNetworkSettings({ store }) {
     if (view.allow_cross_subnet) { await save(false); return; }
     setConfirmOn(true);
   };
-  const stateChip = loading ? { cls: "", text: "读取中" } : !view.known ? { cls: "rose", text: "网卡无地址" } : view.allow_cross_subnet ? { cls: "amber", text: "跨网段模式" } : { cls: "emerald", text: "同网段模式" };
+  const stateChip = loading ? { cls: "", text: t("settings.reading") } : !view.known ? { cls: "rose", text: t("settings.noNicAddress") } : view.allow_cross_subnet ? { cls: "amber", text: t("settings.crossMode") } : { cls: "emerald", text: t("settings.sameMode") };
   return (
     <div className="card" style={{ padding: 0, overflow: "hidden" }}>
       <div className="card-h">
-        <div className="card-title"><Icons.Network size={14}/> 客户机网络</div>
+        <div className="card-title"><Icons.Network size={14}/> {t("settings.clientNetwork")}</div>
         <span className={`chip ${stateChip.cls}`}>{stateChip.text}</span>
       </div>
       <div style={{ padding: 16 }}>
         <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(260px, 1fr))", gap: 16, alignItems: "start" }}>
-          <Field label="客户机网卡" helpAfterLabel help="dnsmasq 给客户机发地址的网卡；改了服务器网卡后点「重新识别」">
+          <Field label={t("settings.clientIface")} helpAfterLabel help={t("settings.ifaceHelp")}>
             <div style={{ display: "flex", gap: 8 }}>
-              <Select value={chosenIface} aria-label="客户机网卡" onChange={v => setIface(v)} options={ifaceOptions} style={{ flex: 1, minWidth: 0 }}/>
-              {iface !== null && iface !== (view.client_iface_setting || "") && <button className="btn primary" disabled={busy} onClick={() => save(!!view.allow_cross_subnet)}>保存</button>}
-              <button className="btn" disabled={busy || loading} onClick={() => { setIface(null); reload(); }}>重新识别</button>
+              <Select value={chosenIface} aria-label={t("settings.clientIface")} onChange={v => setIface(v)} options={ifaceOptions} style={{ flex: 1, minWidth: 0 }}/>
+              {iface !== null && iface !== (view.client_iface_setting || "") && <button className="btn primary" disabled={busy} onClick={() => save(!!view.allow_cross_subnet)}>{t("settings.save")}</button>}
+              <button className="btn" disabled={busy || loading} onClick={() => { setIface(null); reload(); }}>{t("settings.redetect")}</button>
             </div>
           </Field>
-          <Field label="客户机网段" helpAfterLabel help={view.allow_cross_subnet ? "在所有网卡上接收请求（含中继来的）" : `只在 ${view.client_iface || "客户机网卡"} 上接收请求`}>
+          <Field label={t("settings.clientSubnet")} helpAfterLabel help={view.allow_cross_subnet ? t("settings.subnetAll") : t("settings.subnetOne", { iface: view.client_iface || t("settings.clientIface") })}>
             <div className="mono" style={{ fontSize: 14, minHeight: 32, display: "flex", alignItems: "center", gap: 6, flexWrap: "wrap" }}>
               {(view.client_networks || []).length
                 ? view.client_networks.map(n => <span key={n} className="chip">{n}</span>)
-                : (loading ? "读取中…" : <span style={{ color: "var(--rose)" }}>客户机网卡 {view.client_iface || ""} 没有 IPv4 地址</span>)}
+                : (loading ? t("settings.readingDots") : <span style={{ color: "var(--rose)" }}>{t("settings.noIpv4", { iface: view.client_iface || "" })}</span>)}
             </div>
           </Field>
-          <Field label="跨网段分组" helpAfterLabel help={`不在同一网段时打开，交换机要把 DHCP 中继指向 ${view.boot_host || "服务器"}`}>
+          <Field label={t("settings.crossGroup")} helpAfterLabel help={t("settings.crossHelp", { host: view.boot_host || t("settings.server") })}>
             <label style={{ display: "flex", alignItems: "center", gap: 8, minHeight: 32, fontSize: 14, cursor: "pointer" }}>
-              <input type="checkbox" checked={!!view.allow_cross_subnet} disabled={busy || loading} onChange={onToggle} aria-label="允许跨网段分组（DHCP 中继）"/>
-              允许（DHCP 中继）
+              <input type="checkbox" checked={!!view.allow_cross_subnet} disabled={busy || loading} onChange={onToggle} aria-label={t("settings.allowRelayAria")}/>
+              {t("settings.allowRelay")}
             </label>
           </Field>
         </div>
         {saveError && <div style={{ fontSize: 13, color: "var(--rose)", marginBottom: 10 }}>{saveError}</div>}
-        {error && <div style={{ fontSize: 13, color: "var(--rose)", marginBottom: 10 }}>读取失败：{error}</div>}
+        {error && <div style={{ fontSize: 13, color: "var(--rose)", marginBottom: 10 }}>{t("settings.readFailed", { error })}</div>}
 
         {(view.groups || []).length > 0 && (
           <div>
             <div style={{ border: "1px solid var(--line)", borderRadius: "var(--r-md)", overflow: "hidden" }}>
               <table className="t">
-                <thead><tr><th>分组</th><th>起始地址</th><th>台数</th><th>状态</th></tr></thead>
+                <thead><tr><th>{t("settings.group")}</th><th>{t("settings.startIp")}</th><th>{t("settings.count")}</th><th>{t("settings.status")}</th></tr></thead>
                 <tbody>
                   {view.groups.map(g => {
-                    const st = NET_STATUS[g.status] || NET_STATUS.unknown;
+                    const key = g.status in NET_CHIP ? g.status : "unknown";
                     return (
                       <tr key={g.id}>
                         <td><button type="button" style={{ background: "none", border: 0, padding: 0, color: "var(--cyan)", cursor: "pointer", font: "inherit" }} onClick={() => goto("groups", { groupId: g.id })}>{g.name}</button></td>
                         <td className="mono">{g.start_ip}</td>
                         <td className="mono">{g.client_max}</td>
                         <td>
-                          {st.text && <span className={`chip ${st.chip}`}>{st.text}</span>}
-                          {g.status === "blocked" && <span className="meta" style={{ marginLeft: 8 }}>拿不到地址，去分组页「改到服务器网段」</span>}
+                          <span className={`chip ${NET_CHIP[key]}`}>{t(`settings.net.${key}`)}</span>
+                          {g.status === "blocked" && <span className="meta" style={{ marginLeft: 8 }}>{t("settings.blockedHint")}</span>}
                         </td>
                       </tr>
                     );
@@ -260,10 +264,10 @@ function ClientNetworkSettings({ store }) {
         )}
       </div>
 
-      <Modal open={confirmOn} onClose={() => !busy && setConfirmOn(false)} title="打开跨网段分组" size="md"
-        footer={<><button className="btn" disabled={busy} onClick={() => setConfirmOn(false)}>取消</button><button className="btn primary" disabled={busy} onClick={async () => { if (await save(true)) setConfirmOn(false); }}>{busy ? "保存中…" : "打开"}</button></>}>
-        <div className="hint" style={{ marginBottom: 8 }}>打开后，分组网段可以和服务器不在一个网段，需要交换机配置 DHCP 中继，分组的网关填做中继的那台三层接口地址（编辑跨网段分组时可查看交换机配置）。</div>
-        <div className="hint">dnsmasq 会改为在所有网卡上接收 DHCP 请求；只回应已登记的终端，办公网上的其他设备不会拿到地址。</div>
+      <Modal open={confirmOn} onClose={() => !busy && setConfirmOn(false)} title={t("settings.openCross")} size="md"
+        footer={<><button className="btn" disabled={busy} onClick={() => setConfirmOn(false)}>{t("common.cancel")}</button><button className="btn primary" disabled={busy} onClick={async () => { if (await save(true)) setConfirmOn(false); }}>{busy ? t("settings.saving") : t("settings.open")}</button></>}>
+        <div className="hint" style={{ marginBottom: 8 }}>{t("settings.crossHint1")}</div>
+        <div className="hint">{t("settings.crossHint2")}</div>
       </Modal>
     </div>
   );
@@ -272,8 +276,12 @@ function ClientNetworkSettings({ store }) {
 // ImageDirectorySettings 只读展示导入目录：固定为本机存储池上的 imports，随目录库同步到备用节点，不再可设。
 // 旧版本导入目录里留下的文件列在下面，由运维逐个移入；不会自动搬。
 function ImageDirectorySettings({ data, loading, error, store }) {
+  const { t } = useTranslation();
   const dir = getImportDir(data);
-  const dirError = data && (data.import_dir_error || data.ImportDirError);
+  const rawDirError = data && (data.import_dir_error || data.ImportDirError);
+  const dirError = rawDirError
+    ? textFromCode(data.import_dir_error_code || data.ImportDirErrorCode, data.import_dir_error_args || data.ImportDirErrorArgs, rawDirError)
+    : "";
   const legacyDirs = (data && (data.legacy_import_dirs || data.LegacyImportDirs)) || [];
   const [legacy, setLegacy] = useState(null);
   const [moving, setMoving] = useState("");
@@ -286,44 +294,47 @@ function ImageDirectorySettings({ data, loading, error, store }) {
   // 移入在后台进行（跨盘要复制几 GB），列表上有正在移入的就隔几秒再看。
   useEffect(() => {
     if (!items.some(f => f.moving)) return undefined;
-    const t = setTimeout(loadLegacy, 3000);
-    return () => clearTimeout(t);
+    const timer = setTimeout(loadLegacy, 3000);
+    return () => clearTimeout(timer);
   }, [legacy]);
   const move = async (f) => {
     setMoving(f.path);
     try {
       await api.moveLegacyImport(f.path);
-      store.toast(`正在把 ${f.name} 移入导入目录`);
+      store.toast(t("settings.movingToast", { name: f.name }));
       await loadLegacy();
-    } catch (e) { store.toast(e.message || "移入失败", "err"); }
+    } catch (e) { store.toast(e.message || t("settings.moveFailed"), "err"); }
     finally { setMoving(""); }
   };
   const stateChip = loading
-    ? { cls: "", text: "读取中" }
-    : dirError ? { cls: "rose", text: "没有存储池" } : { cls: "emerald", text: "自动" };
+    ? { cls: "", text: t("settings.reading") }
+    : dirError ? { cls: "rose", text: t("settings.noPool") } : { cls: "emerald", text: t("settings.auto") };
   return (
     <div className="card" style={{ padding: 0, overflow: "hidden" }}>
       <div className="card-h">
-        <div className="card-title"><Icons.Folder size={14}/> 镜像导入目录</div>
+        <div className="card-title"><Icons.Folder size={14}/> {t("settings.imageDir")}</div>
         <span className={`chip ${stateChip.cls}`}>{stateChip.text}</span>
       </div>
       <div style={{ padding: 16, display: "flex", flexDirection: "column", gap: 8 }}>
         {dir && <div className="mono" style={{ wordBreak: "break-all" }}>{dir}</div>}
         {dirError && <div className="chip rose" style={{ whiteSpace: "normal" }}>{dirError}</div>}
         {error && <span className="chip rose">{error}</span>}
-        <div className="hint">上传和「从服务器目录」导入的文件都放在存储池上的这个目录，并自动同步到备用节点；主备切换后照常可用。不再支持修改。</div>
+        <div className="hint">{t("settings.dirHint")}</div>
         {legacyDirs.length > 0 && (
           <div style={{ marginTop: 6 }}>
-            <div className="hint" style={{ marginBottom: 6 }}>旧导入目录（只读）：{legacyDirs.join("、")}。里面的文件不会被使用，需要时请移入上面的导入目录。</div>
+            <div className="hint" style={{ marginBottom: 6 }}>{t("settings.legacyLine", { dirs: legacyDirs.join(t("settings.listSep")) })}</div>
             {legacy && legacy.error && <span className="chip rose">{legacy.error}</span>}
-            {legacy && !legacy.error && items.length === 0 && <div className="hint">旧目录里没有可导入的文件。</div>}
+            {legacy && !legacy.error && items.length === 0 && <div className="hint">{t("settings.legacyEmpty")}</div>}
             {items.map(f => (
               <div key={f.path} className="row" style={{ gap: 10, alignItems: "center", padding: "4px 0" }}>
                 <span className="mono" style={{ flex: 1, wordBreak: "break-all" }}>{f.path}</span>
                 <span className="meta mono">{fmtGiB(f.size)}</span>
-                {f.error && <span className="chip rose" title={f.error}>移入失败：{f.error}</span>}
+                {f.error && (() => {
+                  const ferr = textFromCode(f.error_code, f.error_args, f.error);
+                  return <span className="chip rose" title={ferr}>{t("settings.moveFail", { error: ferr })}</span>;
+                })()}
                 <button className="btn" disabled={f.moving || moving === f.path} onClick={() => move(f)}>
-                  {f.moving || moving === f.path ? "移入中…" : "移入导入目录"}
+                  {f.moving || moving === f.path ? t("settings.moving") : t("settings.moveIn")}
                 </button>
               </div>
             ))}

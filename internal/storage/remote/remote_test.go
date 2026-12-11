@@ -11,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/tianwei/diskless/internal/control/errs"
 	"github.com/tianwei/diskless/internal/domain"
 	"github.com/tianwei/diskless/internal/storage"
 )
@@ -199,6 +200,15 @@ func TestSuperHiveUnsafeSurvivesWire(t *testing.T) {
 		if !errors.As(err, &got) || got != want {
 			t.Fatalf("err=%v", err)
 		}
+		if code, _ := errs.Code(err); code == "" {
+			t.Fatalf("expected coded SuperHiveUnsafe across wire")
+		}
+	}
+	host, client := newPair(t)
+	host.failStop = errs.Tag(errors.New("请先把超管机 AA:BB 改回配置 cfg"), "storageErr.superCloneForeign.save", map[string]string{"mac": "AA:BB"})
+	_, err := client.SuperStop(context.Background(), storage.SuperStopReq{MAC: "aa:bb", ConfigID: "c"})
+	if code, args := errs.Code(err); code != "storageErr.superCloneForeign.save" || args["mac"] != "AA:BB" {
+		t.Fatalf("coded error over wire code=%q args=%+v", code, args)
 	}
 }
 

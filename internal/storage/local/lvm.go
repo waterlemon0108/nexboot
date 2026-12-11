@@ -12,6 +12,8 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+
+	"github.com/tianwei/diskless/internal/control/errs"
 )
 
 // 根在 LVM 上的镜像不激活卷组读取：所有克隆的 VG 同名，可能还与服务器自己的根（"ubuntu-vg"）同名，
@@ -104,10 +106,10 @@ func mapLVM(ctx context.Context, r runner, parts []inspectPartition) ([]inspectP
 		}
 		key := seg.vg + "/" + seg.lv
 		if seg.segType != "linear" {
-			return nil, release, fmt.Errorf("逻辑卷 %s 是 %s 类型，目前只支持普通（linear）逻辑卷", key, seg.segType)
+			return nil, release, errs.Tag(fmt.Errorf("逻辑卷 %s 是 %s 类型，目前只支持普通（linear）逻辑卷", key, seg.segType), "apiErr.87a3ddcb86", map[string]string{"a0": fmt.Sprintf("%s", key), "a1": fmt.Sprintf("%s", seg.segType)})
 		}
 		if _, ok := peStart[seg.pv]; !ok {
-			return nil, release, fmt.Errorf("逻辑卷 %s 用到了这块盘以外的物理卷 %s", key, seg.pv)
+			return nil, release, errs.Tag(fmt.Errorf("逻辑卷 %s 用到了这块盘以外的物理卷 %s", key, seg.pv), "apiErr.ea69a2fe88", map[string]string{"a0": fmt.Sprintf("%s", key), "a1": fmt.Sprintf("%s", seg.pv)})
 		}
 		if _, seen := segs[key]; !seen {
 			order = append(order, key)
@@ -128,7 +130,7 @@ func mapLVM(ctx context.Context, r runner, parts []inspectPartition) ([]inspectP
 		out, err := r.Run(ctx, "dmsetup", "create", name, file)
 		_ = os.Remove(file)
 		if err != nil {
-			return nil, release, fmt.Errorf("映射逻辑卷 %s 失败：%w：%s", key, err, strings.TrimSpace(string(out)))
+			return nil, release, errs.Tag(fmt.Errorf("映射逻辑卷 %s 失败：%w：%s", key, err, strings.TrimSpace(string(out))), "apiErr.3386370cf2", map[string]string{"a0": fmt.Sprintf("%s", key), "a1": fmt.Sprintf("%s", err), "a2": fmt.Sprintf("%s", strings.TrimSpace(string(out)))})
 		}
 		created = append(created, name)
 		_, _ = r.Run(ctx, "dmsetup", "mknodes", name)

@@ -17,6 +17,8 @@ type Gate struct {
 type ClosedError struct {
 	Reason    string
 	ActiveURL string
+	Code      string
+	Args      map[string]string
 }
 
 func (e *ClosedError) Error() string {
@@ -25,6 +27,9 @@ func (e *ClosedError) Error() string {
 	}
 	return e.Reason
 }
+
+func (e *ClosedError) ErrorCode() string            { return e.Code }
+func (e *ClosedError) ErrorArgs() map[string]string { return e.Args }
 
 // NewOpenGate 返回单机用的闸门：一直打开，直到有人关闭。
 func NewOpenGate() *Gate { return &Gate{} }
@@ -41,9 +46,29 @@ func (g *Gate) Allow() error {
 
 // Close 让之后所有 Allow 都拒绝，并指向主机。
 func (g *Gate) Close(reason, activeURL string) {
+	code, args := gateReasonCode(reason, activeURL)
+	g.CloseCoded(reason, activeURL, code, args)
+}
+
+// CloseCoded 带翻译码关闭写闸门，供带动态参数的交接提示使用。
+func (g *Gate) CloseCoded(reason, activeURL, code string, args map[string]string) {
 	g.mu.Lock()
 	defer g.mu.Unlock()
-	g.closed = &ClosedError{Reason: reason, ActiveURL: activeURL}
+	g.closed = &ClosedError{Reason: reason, ActiveURL: activeURL, Code: code, Args: args}
+}
+
+func gateReasonCode(reason, activeURL string) (string, map[string]string) {
+	switch reason {
+	case "本节点为备机":
+		if activeURL != "" {
+			return "ha.gate.standbyAt", map[string]string{"url": activeURL}
+		}
+		return "ha.gate.standby", nil
+	case "正在切换主机，请稍候再操作":
+		return "ha.gate.switching", nil
+	default:
+		return "", nil
+	}
 }
 
 // Open 重新放行修改。

@@ -27,7 +27,7 @@ func (s ImageService) restorePointSource(ctx context.Context, reductionID string
 		return domain.Reduction{}, domain.Image{}, err
 	}
 	if red.Status != domain.ReductionStatusReady {
-		return domain.Reduction{}, domain.Image{}, errs.Conflict(fmt.Sprintf("还原点「%s」还没就绪，请等它完成后再操作", displayNameOf(red)))
+		return domain.Reduction{}, domain.Image{}, errs.Tag(errs.Conflict(fmt.Sprintf("还原点「%s」还没就绪，请等它完成后再操作", displayNameOf(red))), "apiErr.32885eb9fb", map[string]string{"a0": fmt.Sprintf("%s", displayNameOf(red))})
 	}
 	cfg, err := s.Store.Configs().Get(ctx, red.ConfigID)
 	if err != nil {
@@ -74,7 +74,7 @@ func (s ImageService) ExportReductionToDir(ctx context.Context, reductionID stri
 func (s ImageService) SaveReductionAsImage(ctx context.Context, reductionID string, req SaveAsImageRequest) (ImportImageResult, error) {
 	name := strings.TrimSpace(req.Name)
 	if name == "" {
-		return ImportImageResult{}, errs.Invalid("请填写新镜像的名称")
+		return ImportImageResult{}, errs.Tag(errs.Invalid("请填写新镜像的名称"), "apiErr.7ecbd7f8b2", nil)
 	}
 	red, src, err := s.restorePointSource(ctx, reductionID)
 	if err != nil {
@@ -117,7 +117,8 @@ func (s ImageService) executeSaveAsImage(ctx context.Context, task domain.Task, 
 		OnTarget: func(imageID string) { recordTarget(ctx, s.Store, &task, imageID) },
 		OnProgress: func(percent int, message string) {
 			t := task
-			t.Status, t.Progress, t.Message = domain.TaskStatusRunning, percent, message
+			t.Status, t.Progress = domain.TaskStatusRunning, percent
+			noteProgress(&t, message)
 			_ = s.Store.Tasks().Update(ctx, t)
 		},
 	})
@@ -155,6 +156,5 @@ func (s ImageService) ensureCopyFits(ctx context.Context, red domain.Reduction, 
 	if err != nil || need <= usage.PoolAvailable {
 		return nil
 	}
-	return errs.Conflict(fmt.Sprintf("请先给存储池腾出空间再另存为「%s」：可用 %s，需要约 %s。删除不用的镜像或还原点，或给存储池加盘",
-		name, fmtBytes(usage.PoolAvailable), fmtBytes(need)))
+	return errs.Tag(errs.Conflict(fmt.Sprintf("请先给存储池腾出空间再另存为「%s」：可用 %s，需要约 %s。删除不用的镜像或还原点，或给存储池加盘", name, fmtBytes(usage.PoolAvailable), fmtBytes(need))), "apiErr.bc812a9ae5", map[string]string{"a0": fmt.Sprintf("%s", name), "a1": fmt.Sprintf("%s", fmtBytes(usage.PoolAvailable)), "a2": fmt.Sprintf("%s", fmtBytes(need))})
 }

@@ -29,17 +29,21 @@ type LegacyImports struct {
 
 type legacyMove struct {
 	err  string
+	code string
+	args map[string]string
 	done bool
 }
 
 // LegacyImportFile 是旧目录里的一个可导入文件。Moving 表示正在移入；Error 是上次移入失败的原因。
 type LegacyImportFile struct {
-	Name   string `json:"name"`
-	Path   string `json:"path"`
-	Dir    string `json:"dir"`
-	Size   int64  `json:"size"`
-	Moving bool   `json:"moving"`
-	Error  string `json:"error,omitempty"`
+	Name      string            `json:"name"`
+	Path      string            `json:"path"`
+	Dir       string            `json:"dir"`
+	Size      int64             `json:"size"`
+	Moving    bool              `json:"moving"`
+	Error     string            `json:"error,omitempty"`
+	ErrorCode string            `json:"error_code,omitempty"`
+	ErrorArgs map[string]string `json:"error_args,omitempty"`
 }
 
 type LegacyImportList struct {
@@ -87,7 +91,7 @@ func (l *LegacyImports) List(ctx context.Context) (LegacyImportList, error) {
 			}
 			item := LegacyImportFile{Name: e.Name(), Path: filepath.Join(dir, e.Name()), Dir: dir, Size: info.Size()}
 			if m := l.moves[item.Path]; m != nil {
-				item.Moving, item.Error = !m.done, m.err
+				item.Moving, item.Error, item.ErrorCode, item.ErrorArgs = !m.done, m.err, m.code, m.args
 			}
 			res.Items = append(res.Items, item)
 		}
@@ -107,14 +111,14 @@ func (l *LegacyImports) Move(ctx context.Context, req MoveLegacyImportRequest) (
 		}
 	}
 	if dir == "" || !legacyImportable(src) {
-		return LegacyImportFile{}, errs.Invalid("只能移入旧导入目录里的镜像文件：" + req.Path)
+		return LegacyImportFile{}, errs.Tag(errs.Invalid("只能移入旧导入目录里的镜像文件："+req.Path), "apiErr.96d92f4989", map[string]string{"a0": fmt.Sprintf("%s", req.Path)})
 	}
 	info, err := os.Lstat(src)
 	if err != nil || !info.Mode().IsRegular() {
-		return LegacyImportFile{}, errs.NotFound("文件不存在：" + src)
+		return LegacyImportFile{}, errs.Tag(errs.NotFound("文件不存在："+src), "apiErr.bd9ed4fa41", map[string]string{"a0": fmt.Sprintf("%s", src)})
 	}
 	if l.ImportDir == nil {
-		return LegacyImportFile{}, errs.Invalid("请先创建存储池：上传和导入的文件存放在存储池的 imports 目录")
+		return LegacyImportFile{}, errs.Tag(errs.Invalid("请先创建存储池：上传和导入的文件存放在存储池的 imports 目录"), "installErr.needPool", nil)
 	}
 	dest, err := l.ImportDir(ctx)
 	if err != nil {
@@ -122,7 +126,7 @@ func (l *LegacyImports) Move(ctx context.Context, req MoveLegacyImportRequest) (
 	}
 	name := filepath.Base(src)
 	if _, err := os.Lstat(filepath.Join(dest, name)); err == nil {
-		return LegacyImportFile{}, errs.Conflict(fmt.Sprintf("导入目录 %s 里已有同名文件 %s，请先改名或删除其中一个", dest, name))
+		return LegacyImportFile{}, errs.Tag(errs.Conflict(fmt.Sprintf("导入目录 %s 里已有同名文件 %s，请先改名或删除其中一个", dest, name)), "apiErr.724f2af9a7", map[string]string{"a0": fmt.Sprintf("%s", dest), "a1": fmt.Sprintf("%s", name)})
 	}
 	if l.Uploads != nil {
 		if err := l.Uploads.checkSpace(ctx, dest, info.Size()); err != nil {
@@ -135,7 +139,7 @@ func (l *LegacyImports) Move(ctx context.Context, req MoveLegacyImportRequest) (
 	}
 	if m := l.moves[src]; m != nil && !m.done {
 		l.mu.Unlock()
-		return LegacyImportFile{}, errs.Conflict("这个文件正在移入导入目录：" + src)
+		return LegacyImportFile{}, errs.Tag(errs.Conflict("这个文件正在移入导入目录："+src), "apiErr.429332586c", map[string]string{"a0": fmt.Sprintf("%s", src)})
 	}
 	m := &legacyMove{}
 	l.moves[src] = m
@@ -147,6 +151,7 @@ func (l *LegacyImports) Move(ctx context.Context, req MoveLegacyImportRequest) (
 		m.done = true
 		if err != nil {
 			m.err = err.Error()
+			m.code, m.args = errs.Code(err)
 		} else {
 			delete(l.moves, src)
 		}
@@ -161,7 +166,7 @@ func moveIntoImports(src, dest, name string) error {
 	if err := os.Link(src, final); err == nil {
 		return os.Remove(src)
 	} else if os.IsExist(err) {
-		return fmt.Errorf("导入目录里已有同名文件 %s", name)
+		return errs.Tag(fmt.Errorf("导入目录里已有同名文件 %s", name), "apiErr.4469402bf4", map[string]string{"a0": fmt.Sprintf("%s", name)})
 	}
 	staging := filepath.Join(dest, uploadsSubdir)
 	if err := os.MkdirAll(staging, 0o755); err != nil {
@@ -175,7 +180,7 @@ func moveIntoImports(src, dest, name string) error {
 	if err := os.Link(tmp, final); err != nil {
 		_ = os.Remove(tmp)
 		if os.IsExist(err) {
-			return fmt.Errorf("导入目录里已有同名文件 %s", name)
+			return errs.Tag(fmt.Errorf("导入目录里已有同名文件 %s", name), "apiErr.4469402bf4", map[string]string{"a0": fmt.Sprintf("%s", name)})
 		}
 		return err
 	}

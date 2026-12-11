@@ -7,6 +7,7 @@ import (
 	"sort"
 	"strings"
 
+	"github.com/tianwei/diskless/internal/control/errs"
 	"github.com/tianwei/diskless/internal/ha"
 	"github.com/tianwei/diskless/internal/storage"
 	"github.com/tianwei/diskless/internal/storage/zfs"
@@ -186,7 +187,7 @@ func planCatchUp(sender zfs.GUIDInventory, senderRoot string, local zfs.GUIDInve
 			} else if have {
 				common := latestCommon(d, ld)
 				if common == nil {
-					return nil, fmt.Errorf("%s 与对端没有共同快照", rel)
+					return nil, errs.Tag(fmt.Errorf("%s 与对端没有共同快照", rel), "apiErr.2689d5175d", map[string]string{"a0": fmt.Sprintf("%s", rel)})
 				}
 				if own := writtenHereIn(ld, d, baseMade); len(own) > 0 {
 					return nil, catchUpDivergedError{own: own}
@@ -208,7 +209,7 @@ func planCatchUp(sender zfs.GUIDInventory, senderRoot string, local zfs.GUIDInve
 			present[rel] = true
 		}
 		if !progressed {
-			return nil, fmt.Errorf("找不到这些数据集的父数据集或克隆源：%s", strings.Join(later, "、"))
+			return nil, errs.Tag(fmt.Errorf("找不到这些数据集的父数据集或克隆源：%s", strings.Join(later, "、")), "apiErr.ee7d24bf06", map[string]string{"a0": fmt.Sprintf("%s", strings.Join(later, "、"))})
 		}
 		pending = later
 	}
@@ -231,11 +232,11 @@ func planCatchUp(sender zfs.GUIDInventory, senderRoot string, local zfs.GUIDInve
 	// 根自己的标记放最后：根收到了目标标记，这一轮才算完整。
 	sr, lr := s[""], l[""]
 	if sr == nil || lr == nil || sr.snap(target) == nil {
-		return nil, fmt.Errorf("目录根缺少标记 %s", target)
+		return nil, errs.Tag(fmt.Errorf("目录根缺少标记 %s", target), "apiErr.3c6fb27c77", map[string]string{"a0": fmt.Sprintf("%s", target)})
 	}
 	common := latestCommon(sr, lr)
 	if common == nil {
-		return nil, fmt.Errorf("目录根与对端没有共同快照")
+		return nil, errs.Tag(fmt.Errorf("目录根与对端没有共同快照"), "apiErr.6d22b3fca3", nil)
 	}
 	if common.name != target {
 		plan = append(plan, catchUpStep{Kind: "incremental", Rel: "", From: common.name, To: target})
@@ -321,7 +322,7 @@ func planReplacements(s, l map[string]*catalogueDataset, lOrder []string, base, 
 			}
 		}
 		if len(ready) == 0 {
-			return nil, fmt.Errorf("要重收的数据集互相依赖，无法排出删除顺序")
+			return nil, errs.Tag(fmt.Errorf("要重收的数据集互相依赖，无法排出删除顺序"), "apiErr.599fda32d3", nil)
 		}
 		sort.Strings(ready)
 		for _, rel := range ready {
@@ -353,7 +354,7 @@ func originHeld(origin string, s, l map[string]*catalogueDataset, present map[st
 }
 
 // errCatchUpInterrupted 标记追平因传输中断而失败（取不到流、流中途断开），下一轮重试即可，不必整体重建。
-var errCatchUpInterrupted = errors.New("追平被传输中断")
+var errCatchUpInterrupted = errs.Tag(errors.New("追平被传输中断"), "apiErr.b3aa148be6", nil)
 
 // catchUp 在递归轮被拒后逐数据集追到 target。被拒的接收可能已推进部分数据集
 // 并留下续传状态，所以先清续传再重新读本机清单。

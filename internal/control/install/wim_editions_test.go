@@ -144,3 +144,24 @@ func TestRealWindowsISOEditionsFromUDF(t *testing.T) {
 		}
 	}
 }
+
+func TestParseWIMEditionsCarriesWarningCodeForWin11EarlyRevisions(t *testing.T) {
+	xmlText := `<WIM>
+		<IMAGE INDEX="1"><NAME>Win11 Unknown</NAME><WINDOWS><ARCH>9</ARCH><VERSION><BUILD>26100</BUILD><SPBUILD>0</SPBUILD></VERSION></WINDOWS></IMAGE>
+		<IMAGE INDEX="2"><NAME>Win11 Early</NAME><WINDOWS><ARCH>9</ARCH><VERSION><BUILD>26100</BUILD><SPBUILD>1742</SPBUILD></VERSION></WINDOWS></IMAGE>
+		<IMAGE INDEX="3"><NAME>Win11 Fixed</NAME><WINDOWS><ARCH>9</ARCH><VERSION><BUILD>26100</BUILD><SPBUILD>7705</SPBUILD></VERSION></WINDOWS></IMAGE>
+	</WIM>`
+	editions, err := parseWIMEditions([]byte(xmlText))
+	if err != nil || len(editions) != 3 {
+		t.Fatalf("editions=%+v err=%v", editions, err)
+	}
+	if editions[0].WarningCode != "install.isoWarn.unknownRev" || editions[0].WarningArgs["build"] != "26100" {
+		t.Fatalf("edition[0]=%+v", editions[0])
+	}
+	if editions[1].WarningCode != "install.isoWarn.oldRev" || editions[1].WarningArgs["build"] != "26100" || editions[1].WarningArgs["revision"] != "1742" {
+		t.Fatalf("edition[1]=%+v", editions[1])
+	}
+	if editions[2].Warning != "" || editions[2].WarningCode != "" {
+		t.Fatalf("edition[2]=%+v", editions[2])
+	}
+}

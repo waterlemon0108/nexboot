@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { api, clearSession, getStoredUser, getToken, onUnauthorized } from './api.js';
+import i18n from '../i18n.js';
 
 // 操作失败时操作者看到的提示都经这里：后端用中文说明拒绝原因，这里把响应转成页面提示的 Error。
 // 它也负责会话：401 时清掉会话，避免失效令牌让页面全是空表。
@@ -54,6 +55,80 @@ describe('API 客户端', () => {
       status: 401, contentType: 'text/plain', body: '用户名或密码错误',
     }));
     await expect(api.login('admin', 'wrong')).rejects.toThrow('用户名或密码错误');
+  });
+
+  it('分片失败的 JSON 错误按当前语言显示，不把 JSON 原文抛出来', async () => {
+    await i18n.changeLanguage('en');
+    globalThis.fetch.mockImplementation(() => respond({
+      status: 400,
+      body: { code: 'common.badRequest', message: '请求格式错误' },
+    }));
+    await expect(api.uploadChunk('up-1', 0, new Blob(['x']))).rejects.toThrow('The request is not valid JSON');
+  });
+
+  it('带翻译键的 JSON 错误按当前语言显示，并保留错误码供调用方分支判断', async () => {
+    await i18n.changeLanguage('en');
+    globalThis.fetch.mockImplementation(() => respond({
+      status: 400,
+      body: { code: 'taskErr.pe.stage.driver', args: { stage: 'driver', detail: 'no matching INF' }, message: '缺少匹配驱动' },
+    }));
+    await expect(api.listImages()).rejects.toMatchObject({
+      code: 'taskErr.pe.stage.driver',
+      message: expect.stringContaining('Upload a matching signed NIC driver pack'),
+    });
+  });
+
+  it('只带 error 字段的 JSON 错误取出正文，不把 JSON 原文抛给用户', async () => {
+    globalThis.fetch.mockImplementation(() => respond({
+      status: 503,
+      body: { error: '本节点为备机，请到 http://192.168.50.10:8080 操作' },
+    }));
+    await expect(api.createGroup({})).rejects.toThrow(/^本节点为备机，请到 http:\/\/192\.168\.50\.10:8080 操作$/);
+  });
+
+  it('嵌套带翻译键与子参数的错误递归按当前语言展开', async () => {
+    await i18n.changeLanguage('en');
+    globalThis.fetch.mockImplementation(() => respond({
+      status: 500,
+      body: {
+        code: 'taskErr.install.prepareEnv',
+        args: {
+          detail: '安装资源目录空间不足，至少需要 14 GiB；请清理存储池',
+          detail_code: 'apiErr.dbf82fa0ac',
+          detail_args: JSON.stringify({ a0: '14' }),
+        },
+        message: '准备安装环境失败：安装资源目录空间不足，至少需要 14 GiB；请清理存储池',
+      },
+    }));
+    await expect(api.listImages()).rejects.toThrow(/Preparing the install environment failed: .*At least 14 GiB is required/i);
+  });
+
+  it('带子项列表的错误参数按当前语言逐项展开并拼接', async () => {
+    await i18n.changeLanguage('en');
+    globalThis.fetch.mockImplementation(() => respond({
+      status: 409,
+      body: {
+        code: 'errPhrase.imageInUse',
+        args: {
+          users: '分组 一班、分组 一班 的数据盘 D:',
+          users_items: JSON.stringify([
+            { code: 'errPhrase.userGroup', args: { name: 'Lab-1' }, text: '分组 Lab-1' },
+            { code: 'errPhrase.userDisk', args: { name: 'Lab-1', mount: 'D:' }, text: '分组 Lab-1 的数据盘 D:' },
+          ]),
+        },
+        message: '请先让 分组 Lab-1、分组 Lab-1 的数据盘 D: 改用别的镜像',
+      },
+    }));
+    await expect(api.deleteImage('win11')).rejects.toThrow('Switch group Lab-1, data disk D: of group Lab-1 to another image first');
+  });
+
+  it('登录失败的 JSON 封套按当前语言显示', async () => {
+    await i18n.changeLanguage('en');
+    globalThis.fetch.mockImplementation(() => respond({
+      status: 401,
+      body: { code: 'common.badLogin', message: '用户名或密码错误' },
+    }));
+    await expect(api.login('admin', 'wrong')).rejects.toThrow('Wrong username or password');
   });
 
   it('登录失败时后端没给话，也不能说成会话过期', async () => {

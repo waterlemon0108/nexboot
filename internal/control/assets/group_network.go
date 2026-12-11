@@ -61,15 +61,25 @@ func ServerAddrsInGroup(group domain.Group, net ClientNetwork) []netip.Addr {
 
 // AddressUsers 列出已在使用 ip 的对象：区间覆盖它的分组和持有它的客户机。读取失败时什么都不报。
 func AddressUsers(ctx context.Context, st store.Store, ip string) []string {
+	users, _ := AddressUserItems(ctx, st, ip)
+	return users
+}
+
+// AddressUserItems 列出已在使用 ip 的对象以及可按语言重排的子句 JSON。
+func AddressUserItems(ctx context.Context, st store.Store, ip string) ([]string, string) {
 	addr, err := parseRequiredIPv4(ip)
 	if err != nil {
-		return nil
+		return nil, ""
 	}
-	var users []string
+	var items []userPhraseItem
 	if groups, err := st.Groups().List(ctx); err == nil {
 		for _, g := range groups {
 			if pool, err := groupAddressPool(g.StartIP, g.ClientMax); err == nil && pool.contains(ipv4Uint32(addr)) {
-				users = append(users, "分组「"+g.Name+"」的地址范围")
+				items = append(items, userPhraseItem{
+					Code: "errPhrase.groupRange",
+					Args: map[string]string{"name": g.Name},
+					Text: "分组「" + g.Name + "」的地址范围",
+				})
 			}
 		}
 	}
@@ -80,11 +90,18 @@ func AddressUsers(ctx context.Context, st store.Store, ip string) []string {
 				if name == "" {
 					name = t.MAC
 				}
-				users = append(users, "客户机「"+name+"」")
+				items = append(items, userPhraseItem{
+					Code: "errPhrase.clientNamed",
+					Args: map[string]string{"name": name},
+					Text: "客户机「" + name + "」",
+				})
 			}
 		}
 	}
-	return users
+	if len(items) == 0 {
+		return nil, ""
+	}
+	return encodeUserPhraseItems(items)
 }
 
 // NetworkProvider 向 GroupService 提供判定分组用的客户机网络。
@@ -220,6 +237,41 @@ func (e GroupOutsideClientNetwork) Error() string {
 		msg += "；改到服务器网段"
 	}
 	return msg + "，或者客户机确实在别的 VLAN → 在系统参数打开「跨网段分组」"
+}
+
+func (e GroupOutsideClientNetwork) ErrorCode() string {
+	if e.Suggest != nil {
+		return "groupErr.outsideClientNetSuggest"
+	}
+	return "groupErr.outsideClientNet"
+}
+
+func (e GroupOutsideClientNetwork) ErrorArgs() map[string]string {
+	pool, _ := groupAddressPool(e.Group.StartIP, e.Group.ClientMax)
+	nets := make([]string, 0, len(e.Network.Prefixes))
+	for _, p := range e.Network.Prefixes {
+		nets = append(nets, p.String())
+	}
+	sort.Strings(nets)
+	netItems := make([]userPhraseItem, 0, len(nets))
+	for _, p := range nets {
+		netItems = append(netItems, userPhraseItem{Text: p})
+	}
+	_, netsItems := encodeUserPhraseItems(netItems)
+	args := map[string]string{
+		"group":      e.Group.Name,
+		"from":       ipv4String(pool.start),
+		"to":         ipv4String(pool.end),
+		"iface":      e.Network.Iface,
+		"nets":       strings.Join(nets, "、"),
+		"nets_items": netsItems,
+	}
+	if e.Suggest != nil {
+		end, _ := groupAddressPool(e.Suggest.StartIP, e.Suggest.ClientMax)
+		args["suggestFrom"] = e.Suggest.StartIP
+		args["suggestTo"] = ipv4String(end.end)
+	}
+	return args
 }
 
 func (e GroupOutsideClientNetwork) Is(target error) bool { return target == errs.ErrInvalid }

@@ -513,3 +513,91 @@ func TestAdaptPayloadKeepsVersionGuardAndDISMFailureEvidence(t *testing.T) {
 		}
 	}
 }
+
+func TestSessionOnDoneAndTimeoutPreserveTaskErrorCodes(t *testing.T) {
+	svc, st, _ := newSessionFixture(t)
+	ctx := context.Background()
+	svc.OnDone = func(context.Context, domain.PESession, PEResult) error {
+		return (&ModelAdaptService{Store: st, PE: &svc}).OnDone(ctx, domain.PESession{Mode: domain.PEModeAdapt}, PEResult{OK: true, Data: []byte(`{}`)})
+	}
+	res, err := svc.StartProbe(ctx, "t1", ProbeRequest{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	sess, _ := st.PESessions().Get(ctx, res.SessionID)
+	if err := svc.Complete(ctx, sess.Token, PEResult{OK: true}); err != nil {
+		t.Fatal(err)
+	}
+	task, _ := st.Tasks().Get(ctx, res.TaskID)
+	if task.ErrorCode != "apiErr.7fcee5dfab" {
+		t.Fatalf("OnDone error code = %q, want apiErr.7fcee5dfab", task.ErrorCode)
+	}
+
+	now := svc.Now()
+	svc.Now = func() time.Time { return now }
+	res2, err := svc.StartProbe(ctx, "t1", ProbeRequest{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	svc.Now = func() time.Time { return now.Add(DefaultTTL + time.Minute) }
+	if n, err := svc.ExpireStale(ctx); err != nil || n != 1 {
+		t.Fatalf("expire = %d, %v", n, err)
+	}
+	task2, _ := st.Tasks().Get(ctx, res2.TaskID)
+	if task2.ErrorCode != "taskErr.pe.timeout" || task2.ErrorArgs["minutes"] != "20" {
+		t.Fatalf("timeout task = code %q args %#v", task2.ErrorCode, task2.ErrorArgs)
+	}
+}
+
+func TestSessionStageFailureEmbedsDetailCodeAndOmitsLeadingColonForUnknownStage(t *testing.T) {
+	t.Run("ndnic fixed rc12 message", func(t *testing.T) {
+		svc, st, _ := newSessionFixture(t)
+		ctx := context.Background()
+		res, err := svc.StartProbe(ctx, "t1", ProbeRequest{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		sess, _ := st.PESessions().Get(ctx, res.SessionID)
+		if err := svc.Complete(ctx, sess.Token, PEResult{OK: false, Stage: "driver", Message: "安装网卡驱动失败，请上传匹配的已签名驱动包"}); err != nil {
+			t.Fatal(err)
+		}
+		task, _ := st.Tasks().Get(ctx, res.TaskID)
+		if task.ErrorCode != "taskErr.pe.stage.driver" || task.ErrorArgs["detail_code"] != "taskErr.pe.detail.rc12" {
+			t.Fatalf("task = code %q args %#v", task.ErrorCode, task.ErrorArgs)
+		}
+	})
+
+	t.Run("ipxe boot failure embeds errno", func(t *testing.T) {
+		svc, st, _ := newSessionFixture(t)
+		ctx := context.Background()
+		res, err := svc.StartProbe(ctx, "t1", ProbeRequest{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		sess, _ := st.PESessions().Get(ctx, res.SessionID)
+		if err := svc.Complete(ctx, sess.Token, PEResult{OK: false, Stage: "boot", Message: "WinPE引导失败，iPXE错误码 1058021379"}); err != nil {
+			t.Fatal(err)
+		}
+		task, _ := st.Tasks().Get(ctx, res.TaskID)
+		if task.ErrorCode != "taskErr.pe.stage.boot" || task.ErrorArgs["detail_code"] != "taskErr.pe.detail.ipxeBoot" || !strings.Contains(task.ErrorArgs["detail_args"], "1058021379") {
+			t.Fatalf("task = code %q args %#v", task.ErrorCode, task.ErrorArgs)
+		}
+	})
+
+	t.Run("unknown stage empty message omits leading colon", func(t *testing.T) {
+		svc, st, _ := newSessionFixture(t)
+		ctx := context.Background()
+		res, err := svc.StartProbe(ctx, "t1", ProbeRequest{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		sess, _ := st.PESessions().Get(ctx, res.SessionID)
+		if err := svc.Complete(ctx, sess.Token, PEResult{OK: false, Stage: "custom", Message: ""}); err != nil {
+			t.Fatal(err)
+		}
+		task, _ := st.Tasks().Get(ctx, res.TaskID)
+		if task.ErrorCode != "taskErr.pe.stage.other" || strings.HasPrefix(task.Error, "：") || task.ErrorArgs["detail_code"] != "taskErr.pe.detail.noReason" {
+			t.Fatalf("task = msg %q code %q args %#v", task.Error, task.ErrorCode, task.ErrorArgs)
+		}
+	})
+}

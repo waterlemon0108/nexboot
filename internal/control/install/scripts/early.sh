@@ -6,7 +6,7 @@ fail() {
   python3 - "$BASE" <<'PY' || true
 import json,pathlib,sys,urllib.request
 base=sys.argv[1]
-for endpoint,data,content_type in [('log/install.log',pathlib.Path('/tmp/nd-early.log').read_bytes(),'text/plain'),('report',json.dumps({'attempt':__ATTEMPT__,'phase':'failed','message':'Ubuntu 安装准备失败，请查看安装日志；本地磁盘未被格式化'}).encode(),'application/json')]:
+for endpoint,data,content_type in [('log/install.log',pathlib.Path('/tmp/nd-early.log').read_bytes(),'text/plain'),('report',json.dumps({'attempt':__ATTEMPT__,'phase':'failed','message':'Ubuntu 安装准备失败，请查看安装日志；本地磁盘未被格式化','message_code':'install.report.ubuntuEarlyFailed'}).encode(),'application/json')]:
     try:
         urllib.request.urlopen(urllib.request.Request(base+endpoint,data=data,headers={'Content-Type':content_type},method='POST'),timeout=20).close()
     except OSError: pass
@@ -37,4 +37,4 @@ case "$disk" in /dev/?*) ;; *) echo "没有认出安装盘（序列号 __SERIAL_
 sed "s#__NEXBOOT_INSTALL_DISK__#$disk#g" /autoinstall.yaml > /tmp/nd-autoinstall.yaml || fail
 cat /tmp/nd-autoinstall.yaml > /autoinstall.yaml || fail
 if grep -q __NEXBOOT_INSTALL_DISK__ /autoinstall.yaml || ! grep -q "$disk" /autoinstall.yaml; then echo "安装盘 $disk 没能写进 /autoinstall.yaml"; fail; fi
-curl -fsS --retry 3 -H 'Content-Type: application/json' --data '{"attempt":__ATTEMPT__,"phase":"installing","progress":10,"message":"已确认服务端安装盘，正在安装 Ubuntu"}' "${BASE}report" || fail
+curl -fsS --retry 3 -H 'Content-Type: application/json' --data '{"attempt":__ATTEMPT__,"phase":"installing","progress":10,"message":"已确认服务端安装盘，正在安装 Ubuntu","message_code":"install.report.ubuntuInstalling"}' "${BASE}report" || fail

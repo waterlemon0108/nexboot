@@ -127,14 +127,13 @@ func (s *UploadService) Begin(ctx context.Context, req BeginUploadRequest) (Uplo
 	name := filepath.Base(strings.TrimSpace(req.FileName))
 	if name == "" || name == "." || name == string(filepath.Separator) ||
 		strings.Contains(req.FileName, "..") {
-		return UploadStatus{}, errs.Invalid("文件名不合法")
+		return UploadStatus{}, errs.Tag(errs.Invalid("文件名不合法"), "apiErr.f57e0c4792", nil)
 	}
 	if !strings.EqualFold(filepath.Ext(name), ".iso") && !isSupportedImportImageFile(strings.ToLower(name)) {
-		return UploadStatus{}, errs.Invalid(
-			"只支持 .iso 安装文件、.zfs/.gz/.gzip 流或 .vmdk/.vhd/.vhdx/.qcow2/.vdi/.raw 磁盘镜像，收到的是 " + name)
+		return UploadStatus{}, errs.Tag(errs.Invalid("只支持 .iso 安装文件、.zfs/.gz/.gzip 流或 .vmdk/.vhd/.vhdx/.qcow2/.vdi/.raw 磁盘镜像，收到的是 "+name), "apiErr.a333c8a5e5", map[string]string{"a0": fmt.Sprintf("%s", name)})
 	}
 	if req.SizeBytes <= 0 {
-		return UploadStatus{}, errs.Invalid("需要文件大小才能断点续传")
+		return UploadStatus{}, errs.Tag(errs.Invalid("需要文件大小才能断点续传"), "apiErr.d7247a8cb4", nil)
 	}
 	dir, err := s.partDir(ctx)
 	if err != nil {
@@ -142,7 +141,7 @@ func (s *UploadService) Begin(ctx context.Context, req BeginUploadRequest) (Uplo
 	}
 	// 成品会落到导入目录的同名文件上，那份可能正以「导入后删除源文件」在导入，传完再发现就白传了。
 	if _, err := os.Lstat(filepath.Join(filepath.Dir(dir), name)); err == nil {
-		return UploadStatus{}, errs.Conflict(fmt.Sprintf("请先移走或删除导入目录里的 %s，或把要上传的文件改个名：导入目录已有同名文件", name))
+		return UploadStatus{}, errs.Tag(errs.Conflict(fmt.Sprintf("请先移走或删除导入目录里的 %s，或把要上传的文件改个名：导入目录已有同名文件", name)), "apiErr.f138534266", map[string]string{"a0": fmt.Sprintf("%s", name)})
 	} else if !os.IsNotExist(err) {
 		return UploadStatus{}, err
 	}
@@ -187,9 +186,7 @@ func (s *UploadService) checkSpace(ctx context.Context, dir string, needed int64
 	want := needed + uploadHeadroom
 	if s.FreeSpace != nil {
 		if free, err := s.FreeSpace(dir); err == nil && free < want {
-			return errs.Conflict(fmt.Sprintf(
-				"存储池空间不足：导入目录 %s 剩余 %s，本次上传需要 %s（含 %s 余量）。请先清理存储池",
-				dir, fmtBytes(free), fmtBytes(want), fmtBytes(uploadHeadroom)))
+			return errs.Tag(errs.Conflict(fmt.Sprintf("存储池空间不足：导入目录 %s 剩余 %s，本次上传需要 %s（含 %s 余量）。请先清理存储池", dir, fmtBytes(free), fmtBytes(want), fmtBytes(uploadHeadroom))), "apiErr.88249f795f", map[string]string{"a0": fmt.Sprintf("%s", dir), "a1": fmt.Sprintf("%s", fmtBytes(free)), "a2": fmt.Sprintf("%s", fmtBytes(want)), "a3": fmt.Sprintf("%s", fmtBytes(uploadHeadroom))})
 		}
 	}
 	if s.StandbyFree == nil {
@@ -206,9 +203,7 @@ func (s *UploadService) checkSpace(ctx context.Context, dir string, needed int64
 		}
 	}
 	if low != nil && low.Free < want {
-		return errs.Conflict(fmt.Sprintf(
-			"备用节点 %s 的存储池剩余 %s，放不下这次上传（需要 %s，含 %s 余量）：导入的文件会同步到每台备用节点。请先清理该节点的存储池",
-			low.Node, fmtBytes(low.Free), fmtBytes(want), fmtBytes(uploadHeadroom)))
+		return errs.Tag(errs.Conflict(fmt.Sprintf("备用节点 %s 的存储池剩余 %s，放不下这次上传（需要 %s，含 %s 余量）：导入的文件会同步到每台备用节点。请先清理该节点的存储池", low.Node, fmtBytes(low.Free), fmtBytes(want), fmtBytes(uploadHeadroom))), "apiErr.7a9d59c790", map[string]string{"a0": fmt.Sprintf("%s", low.Node), "a1": fmt.Sprintf("%s", fmtBytes(low.Free)), "a2": fmt.Sprintf("%s", fmtBytes(want)), "a3": fmt.Sprintf("%s", fmtBytes(uploadHeadroom))})
 	}
 	return nil
 }
@@ -237,17 +232,16 @@ func (s *UploadService) Append(ctx context.Context, id string, offset int64, bod
 	defer unlock()
 	// 等锁期间会话可能已被 Reap 或 Abort 清掉。
 	if _, err := os.Stat(filepath.Join(dir, id+".json")); err != nil {
-		return UploadStatus{}, errs.NotFound("上传会话不存在或已过期，请重新上传")
+		return UploadStatus{}, errs.Tag(errs.NotFound("上传会话不存在或已过期，请重新上传"), "apiErr.e68a2d73db", nil)
 	}
 
 	partPath := filepath.Join(dir, id+".part")
 	received := partSize(partPath)
 	if offset > received {
-		return UploadStatus{}, errs.Conflict(fmt.Sprintf(
-			"分片起点 %d 超出了已收到的 %d 字节，中间会留下空洞。请从 %d 继续",
-			offset, received, received))
+		return UploadStatus{}, errs.Tag(errs.Conflict(fmt.Sprintf("分片起点 %d 超出了已收到的 %d 字节，中间会留下空洞。请从 %d 继续", offset, received, received)), "apiErr.7d0c868f9f", map[string]string{"a0": fmt.Sprintf("%d", offset), "a1": fmt.Sprintf("%d", received), "a2": fmt.Sprintf("%d", received)})
 	}
 	if offset < received {
+
 		// 重发已经收下的部分：跳过重叠，只写超出的尾巴。
 		skip := received - offset
 		if _, err := io.CopyN(io.Discard, body, skip); err != nil && err != io.EOF {
@@ -275,8 +269,7 @@ func (s *UploadService) Append(ctx context.Context, id string, offset int64, bod
 		return out, nil
 	}
 	if received > meta.SizeBytes {
-		return UploadStatus{}, errs.Conflict(fmt.Sprintf(
-			"收到的字节数 %d 超过了声明的 %d，上传已作废，请重新上传", received, meta.SizeBytes))
+		return UploadStatus{}, errs.Tag(errs.Conflict(fmt.Sprintf("收到的字节数 %d 超过了声明的 %d，上传已作废，请重新上传", received, meta.SizeBytes)), "apiErr.791a9842d7", map[string]string{"a0": fmt.Sprintf("%d", received), "a1": fmt.Sprintf("%d", meta.SizeBytes)})
 	}
 	final, err := s.finish(ctx, id, meta, partPath)
 	if err != nil {
@@ -389,7 +382,7 @@ func placeWithoutOverwrite(partPath, dir, name string) (string, error) {
 		}
 		return final, nil
 	}
-	return "", errs.Conflict(fmt.Sprintf("请先清理导入目录里以 %s 开头的同名文件再上传", stem))
+	return "", errs.Tag(errs.Conflict(fmt.Sprintf("请先清理导入目录里以 %s 开头的同名文件再上传", stem)), "apiErr.b3c81c02bc", map[string]string{"a0": fmt.Sprintf("%s", stem)})
 }
 
 // splitImportExt 把 "win11.zfs.gz" 拆成 "win11" 和 ".zfs.gz"，避让名才仍能按扩展名识别。
@@ -409,10 +402,10 @@ func splitImportExt(name string) (string, string) {
 // 由本机接着收，从复制到的位置续传；没复制到的才说主机已切换、请重新上传。
 func (s *UploadService) session(ctx context.Context, id string) (string, uploadMeta, error) {
 	if id == "" {
-		return "", uploadMeta{}, errs.Invalid("缺少上传编号")
+		return "", uploadMeta{}, errs.Tag(errs.Invalid("缺少上传编号"), "apiErr.17ab9ba9cf", nil)
 	}
 	if strings.ContainsAny(id, `/\`) || strings.HasPrefix(id, ".") {
-		return "", uploadMeta{}, errs.Invalid("上传编号无效")
+		return "", uploadMeta{}, errs.Tag(errs.Invalid("上传编号无效"), "apiErr.e5da5e209b", nil)
 	}
 	dir, err := s.partDir(ctx)
 	if err != nil {
@@ -429,12 +422,10 @@ func (s *UploadService) session(ctx context.Context, id string) (string, uploadM
 		if i := strings.LastIndex(id, "-"); i > 0 {
 			owner = id[:i]
 		}
-		return "", uploadMeta{}, errs.Conflict(fmt.Sprintf(
-			"这次上传是发往节点 %s 的，而现在的主机是 %s——主机已经切换，已传的部分还没同步到这台。请重新上传",
-			owner, s.NodeID))
+		return "", uploadMeta{}, errs.Tag(errs.Conflict(fmt.Sprintf("这次上传是发往节点 %s 的，而现在的主机是 %s——主机已经切换，已传的部分还没同步到这台。请重新上传", owner, s.NodeID)), "apiErr.5d65fc175e", map[string]string{"a0": fmt.Sprintf("%s", owner), "a1": fmt.Sprintf("%s", s.NodeID)})
 	}
 	if metaErr != nil {
-		return "", uploadMeta{}, errs.NotFound("上传会话不存在或已过期，请重新上传")
+		return "", uploadMeta{}, errs.Tag(errs.NotFound("上传会话不存在或已过期，请重新上传"), "apiErr.e68a2d73db", nil)
 	}
 	return dir, meta, nil
 }

@@ -1,5 +1,6 @@
 // 页面共用的客户机网段计算：分组地址窗口是否在服务器客户机网段内。
 // 与服务端 assets.ClassifyGroupNetwork 一致，表单输入时先判，保存时以服务端为准。
+import i18n from '../i18n.js';
 
 export const ip4ToInt = (s) => {
   const m = /^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/.exec(String(s || '').trim());
@@ -38,11 +39,5 @@ export const classifyGroupNetwork = ({ start_ip, client_max }, network) => {
   return network.allow_cross_subnet ? 'relay' : 'blocked';
 };
 
-// 中继部署时交换机侧需要的配置，已填好服务器地址。
-export const relaySnippet = (serverAddr) => `请在客户机所在 VLAN 的三层接口上配置 DHCP 中继，指向 ${serverAddr}：
-  思科      ip helper-address ${serverAddr}
-  华为/H3C  dhcp select relay
-            dhcp relay server-ip ${serverAddr}
-  Linux     dnsmasq: dhcp-relay=<该网段网关>,${serverAddr}
-并保证客户机网段能路由到 ${serverAddr} 的 18080（HTTP）、69（TFTP）、3260（iSCSI）。
-分组的「网关」请填该 VLAN 的三层接口地址（即做中继的那台）。`;
+// 中继部署时交换机侧需要的配置，已填好服务器地址。调用时再翻译，跟着当前语言走。
+export const relaySnippet = (serverAddr) => i18n.t('network.relaySnippet', { addr: serverAddr });

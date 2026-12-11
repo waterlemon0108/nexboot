@@ -51,10 +51,10 @@ func (s *ModelAdaptService) Start(ctx context.Context, terminalID string, req Mo
 		return StartResult{}, err
 	}
 	if t.State == domain.TerminalStateOnline || t.IsSuper {
-		return StartResult{}, errs.Conflict("请先关闭客户机「" + terminalLabel(t) + "」并退出超管模式")
+		return StartResult{}, errs.Tag(errs.Conflict("请先关闭客户机「"+terminalLabel(t)+"」并退出超管模式"), "apiErr.a0487388d3", map[string]string{"a0": fmt.Sprintf("%s", terminalLabel(t))})
 	}
 	if t.HardwareProfileID == "" {
-		return StartResult{}, errs.Invalid("请先让客户机「" + terminalLabel(t) + "」从网络启动一次，采集机型")
+		return StartResult{}, errs.Tag(errs.Invalid("请先让客户机「"+terminalLabel(t)+"」从网络启动一次，采集机型"), "apiErr.0a5d7ee75d", map[string]string{"a0": fmt.Sprintf("%s", terminalLabel(t))})
 	}
 	hosts := []interface {
 		ActiveClientMACs(context.Context) ([]string, error)
@@ -72,7 +72,7 @@ func (s *ModelAdaptService) Start(ctx context.Context, terminalID string, req Mo
 		}
 		for _, mac := range macs {
 			if storage.NormalizeMAC(mac) == storage.NormalizeMAC(t.MAC) {
-				return StartResult{}, errs.Conflict("客户机「" + terminalLabel(t) + "」仍有磁盘连接，请先关机")
+				return StartResult{}, errs.Tag(errs.Conflict("客户机「"+terminalLabel(t)+"」仍有磁盘连接，请先关机"), "apiErr.fb1e8bdafc", map[string]string{"a0": fmt.Sprintf("%s", terminalLabel(t))})
 			}
 		}
 	}
@@ -91,13 +91,13 @@ func (s *ModelAdaptService) Start(ctx context.Context, terminalID string, req Mo
 		return StartResult{}, err
 	}
 	if img.OSType != domain.OSTypeWindows {
-		return StartResult{}, errs.Invalid("配置「" + cfg.Name + "」不是 Windows 配置")
+		return StartResult{}, errs.Tag(errs.Invalid("配置「"+cfg.Name+"」不是 Windows 配置"), "apiErr.1127af225c", map[string]string{"a0": fmt.Sprintf("%s", cfg.Name)})
 	}
 	if cfg.DefaultReductionID == nil {
-		return StartResult{}, errs.Invalid("配置「" + cfg.Name + "」没有当前还原点")
+		return StartResult{}, errs.Tag(errs.Invalid("配置「"+cfg.Name+"」没有当前还原点"), "apiErr.bb34340e31", map[string]string{"a0": fmt.Sprintf("%s", cfg.Name)})
 	}
 	if strings.TrimSpace(req.Name) == "" {
-		return StartResult{}, errs.Invalid("请填写还原点名称")
+		return StartResult{}, errs.Tag(errs.Invalid("请填写还原点名称"), "terminals.needPoint", nil)
 	}
 	active, err := s.Store.PESessions().ListActive(ctx)
 	if err != nil {
@@ -105,7 +105,7 @@ func (s *ModelAdaptService) Start(ctx context.Context, terminalID string, req Mo
 	}
 	for _, session := range active {
 		if session.Mode == domain.PEModeAdapt {
-			return StartResult{}, errs.Conflict("已有机型适配任务在执行，请等客户机「" + session.MAC + "」完成")
+			return StartResult{}, errs.Tag(errs.Conflict("已有机型适配任务在执行，请等客户机「"+session.MAC+"」完成"), "apiErr.ce4254e5db", map[string]string{"a0": fmt.Sprintf("%s", session.MAC)})
 		}
 	}
 	reds, err := s.Store.Reductions().ListByConfig(ctx, cfg.ID)
@@ -140,19 +140,21 @@ func (s *ModelAdaptService) Start(ctx context.Context, terminalID string, req Mo
 	sess.ReductionDisplayName = display
 	filesDir, err := s.PE.FilesDir(ctx)
 	if err != nil {
-		_ = s.PE.fail(ctx, sess, "准备适配文件目录失败："+err.Error())
+		_ = s.PE.failCoded(ctx, sess, "准备适配文件目录失败："+err.Error(), "taskErr.adapt.filesDir", errs.ErrArgs("detail", err))
 		return StartResult{}, err
 	}
 	profile, _ := s.Store.HardwareProfiles().Get(ctx, t.HardwareProfileID)
 	drvdir := filepath.Join(filesDir, "pe-sessions", sess.ID, "drivers")
 	lun, err := s.Storage.CreateModelAdaptation(ctx, storage.ModelAdaptReq{ClientReq: storage.ClientReq{MAC: t.MAC, IP: t.IP, System: storage.ClientSource{ConfigID: cfg.ID, SnapshotName: strings.TrimPrefix(red.Name, "@")}}, HWID: "PCI\\VEN_" + profile.NICVendor + "&DEV_" + profile.NICDevice, DriverDir: drvdir})
 	if err != nil {
-		_ = s.PE.fail(ctx, sess, "请检查配置「"+cfg.Name+"」的适配盘："+err.Error())
+		diskArgs := map[string]string{"name": cfg.Name}
+		errs.EmbedArg(diskArgs, "detail", err)
+		_ = s.PE.failCoded(ctx, sess, "请检查配置「"+cfg.Name+"」的适配盘："+err.Error(), "taskErr.adapt.disk", diskArgs)
 		return StartResult{}, err
 	}
 	packs, err := s.PE.StageUploadedDriver(ctx, "PCI\\VEN_"+profile.NICVendor+"&DEV_"+profile.NICDevice, drvdir)
 	if err != nil {
-		_ = s.PE.fail(ctx, sess, err.Error())
+		_ = s.PE.failErr(ctx, sess, err)
 		return StartResult{}, err
 	}
 	sess.DriverPackIDs = packs
@@ -163,12 +165,12 @@ func (s *ModelAdaptService) Start(ctx context.Context, terminalID string, req Mo
 	sess.TargetIQN = lun.Target
 	sess.State = domain.PEStatePending
 	if err := s.Store.PESessions().Update(ctx, sess); err != nil {
-		_ = s.PE.fail(ctx, sess, "记录机型适配会话失败："+err.Error())
+		_ = s.PE.failCoded(ctx, sess, "记录机型适配会话失败："+err.Error(), "taskErr.adapt.record", errs.ErrArgs("detail", err))
 		return StartResult{}, err
 	}
 	task, _ := s.Store.Tasks().Get(ctx, res.TaskID)
 	task.TargetRef = t.HardwareProfileID
-	task.Message = "引导客户机：请开启「" + terminalLabel(t) + "」，自动生成机型配置"
+	task.Note("taskMsg.adapt.guide", "引导客户机：请开启「"+terminalLabel(t)+"」，自动生成机型配置", map[string]string{"name": terminalLabel(t)})
 	_ = s.Store.Tasks().Update(ctx, task)
 	return res, nil
 }
@@ -191,10 +193,10 @@ func (s *ModelAdaptService) OnDone(ctx context.Context, sess domain.PESession, r
 	}
 	var nic NICIdentity
 	if err := json.Unmarshal(result.Data, &nic); err != nil {
-		return errs.Invalid("客户机未回报有效的网卡身份，未保存还原点")
+		return errs.Tag(errs.Invalid("客户机未回报有效的网卡身份，未保存还原点"), "apiErr.410e2c9088", nil)
 	}
 	if !validDeviceInstance.MatchString(nic.InstanceID) || !validClassKey.MatchString(nic.ClassKey) || !validInterfaceGUID.MatchString(nic.NetCfgInstanceID) {
-		return errs.Invalid("客户机的网卡自检结果不完整，未保存还原点")
+		return errs.Tag(errs.Invalid("客户机的网卡自检结果不完整，未保存还原点"), "apiErr.7fcee5dfab", nil)
 	}
 	task, err := s.Store.Tasks().Get(ctx, sess.TaskID)
 	if err != nil {
@@ -210,7 +212,7 @@ func (s *ModelAdaptService) OnDone(ctx context.Context, sess domain.PESession, r
 	}
 	want := "PCI\\VEN_" + profile.NICVendor + "&DEV_" + profile.NICDevice
 	if terminal.HardwareProfileID != profile.ID || !strings.EqualFold(nic.HWID, want) || !strings.HasPrefix(strings.ToUpper(nic.InstanceID), strings.ToUpper(want)+"&") && !strings.HasPrefix(strings.ToUpper(nic.InstanceID), strings.ToUpper(want)+"\\") {
-		return errs.Invalid("客户机网卡已变更或回报身份与任务机型不一致，请重新开机采集机型后适配")
+		return errs.Tag(errs.Invalid("客户机网卡已变更或回报身份与任务机型不一致，请重新开机采集机型后适配"), "apiErr.29f29e3b67", nil)
 	}
 	sess.State = domain.PEStateFinalizing
 	sess.UpdatedAt = s.PE.now()
@@ -226,7 +228,7 @@ func (s *ModelAdaptService) OnDone(ctx context.Context, sess domain.PESession, r
 		err := s.finish(cctx, sess, nic)
 		if err != nil {
 			task, _ := s.Store.Tasks().Get(context.Background(), sess.TaskID)
-			_ = s.PE.runner().Fail(context.Background(), task, fmt.Errorf("保存还原点未完成，请重启服务重试保存（适配盘已保留）：%w", err))
+			_ = s.PE.runner().Fail(context.Background(), task, errs.Tag(fmt.Errorf("保存还原点未完成，请重启服务重试保存（适配盘已保留）：%w", err), "apiErr.440596cedd", errs.ErrArgs("a0", err)))
 		}
 	}()
 	return ErrFinalizing
@@ -248,7 +250,8 @@ func (s *ModelAdaptService) finish(ctx context.Context, sess domain.PESession, n
 		}
 		select {
 		case <-ctx.Done():
-			return fmt.Errorf("请关闭客户机「%s」，磁盘连接一直未断开", sess.MAC)
+			return errs.Tag(fmt.Errorf("请关闭客户机「%s」，磁盘连接一直未断开", sess.MAC), "apiErr.7c3c546673", map[string]string{"a0": fmt.Sprintf("%s", sess.MAC)})
+
 		case <-time.After(time.Second):
 		}
 	}
@@ -256,7 +259,7 @@ func (s *ModelAdaptService) finish(ctx context.Context, sess domain.PESession, n
 	if err != nil {
 		return err
 	}
-	task.Message = "保存还原点：客户机已关机，正在保存机型配置"
+	task.Note("taskMsg.adapt.saving", "保存还原点：客户机已关机，正在保存机型配置", nil)
 	task.Progress = 90
 	_ = s.Store.Tasks().Update(ctx, task)
 	defer storage.ChangeCatalogue()()
@@ -331,7 +334,7 @@ func (s *ModelAdaptService) finish(ctx context.Context, sess domain.PESession, n
 	}
 	sess.State = domain.PEStateDone
 	sess.UpdatedAt = s.PE.now()
-	task.Message = "机型适配成功，已设为当前还原点"
+	task.Note("taskMsg.adapt.done", "机型适配成功，已设为当前还原点", nil)
 	return s.Store.Tx(ctx, func(tx store.Store) error {
 		if err := tx.PESessions().Update(ctx, sess); err != nil {
 			return err
@@ -369,6 +372,8 @@ func (s *ModelAdaptService) ResumeFinalizing(ctx context.Context) {
 		}
 		task.Status = domain.TaskStatusRunning
 		task.Error = ""
+		task.ErrorCode = ""
+		task.ErrorArgs = nil
 		task.FinishedAt = nil
 		_ = s.Store.Tasks().Update(ctx, task)
 		_ = s.Store.PESessions().Update(ctx, sess)
@@ -376,7 +381,7 @@ func (s *ModelAdaptService) ResumeFinalizing(ctx context.Context) {
 		err = s.finish(cctx, sess, nic)
 		cancel()
 		if err != nil {
-			_ = s.PE.runner().Fail(ctx, task, fmt.Errorf("继续保存机型适配失败，盘已保留：%w", err))
+			_ = s.PE.runner().Fail(ctx, task, errs.Tag(fmt.Errorf("继续保存机型适配失败，盘已保留：%w", err), "apiErr.51e76af616", errs.ErrArgs("a0", err)))
 		}
 	}
 }

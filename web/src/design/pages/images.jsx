@@ -1,6 +1,8 @@
 // 三级模型：镜像 → 配置 → 还原点。镜像靠导入（或新建空数据盘）得到；后端没有发布、回滚、
 // 设默认的接口，页面也不提供这些操作。
 import React from 'react';
+import { useTranslation } from 'react-i18next';
+import i18n from '../../i18n.js';
 import { Icons } from '../icons.jsx';
 import { useStore } from '../store.jsx';
 import { Modal, useConfirm } from '../overlay.jsx';
@@ -8,9 +10,14 @@ import { Field, Select, SearchBox, Tip } from '../primitives.jsx';
 import { ConfigsTab, RestorePointsTab, ExportModal, loadConfigUsers, UsageCell } from './image-configs.jsx';
 import { api } from '../../lib/api.js';
 import { fmtDateTime, redName, normMac, fmtMac } from '../../lib/format.js';
+import { textFromCode } from '../../lib/text.js';
 import { useResource, useMutation, usePolling, onMutation } from '../../lib/hooks.js';
 import { InstallationDetails, InstallationPhase, installationOSLabel, installationPhaseLabel, installationShowsProgress } from '../installation.jsx';
 const { useState, useEffect, useRef } = React;
+
+function im(key, opts) {
+  return i18n.t(`images.${key}`, opts);
+}
 
 // 尽力列出引用该对象的分组，删除确认时直接点名；查询失败返回空列表，最终以后端判定为准。
 async function groupsReferencing(pick) {
@@ -21,7 +28,10 @@ async function groupsReferencing(pick) {
     return [];
   }
 }
-const namesClause = (names) => names.slice(0, 5).join("、") + (names.length > 5 ? ` 等 ${names.length} 个` : "");
+function namesClause(names) {
+  const list = names.slice(0, 5).join(im("nameSep"));
+  return names.length > 5 ? im("nameMore", { list, n: names.length }) : list;
+}
 
 const GiB = 1024 ** 3;
 const fmtGiB = (b) => `${(Number(b || 0) / GiB).toFixed(1)} GiB`;
@@ -42,20 +52,33 @@ const normalizeImageName = (v) => {
   }
   return out.replace(/^[-_]+|[-_]+$/g, "");
 };
-const IMG_STATE = { normal: { t: "就绪", c: "emerald" }, importing: { t: "导入中", c: "cyan" }, error: { t: "错误", c: "rose" } };
+const IMAGE_STATE_COLOR = { normal: "emerald", importing: "cyan", error: "rose" };
 // 颜色只表示用途（系统盘青、数据盘紫）；系统靠图标形状区分，标签保持中性。
-const OS_META = { windows: { t: "Windows" }, linux: { t: "Linux" } };
+const OS_LABEL = { windows: "Windows", linux: "Linux" };
 // 镜像用途：系统盘用来启动，数据盘是挂在旁边的已格式化卷，两者在不同地方选用。
-const PURPOSE_META = { system: { t: "系统盘镜像", c: "cyan" }, data: { t: "数据盘镜像", c: "violet" } };
+const PURPOSE_COLOR = { system: "cyan", data: "violet" };
 const purposeOf = (img) => (img.Purpose === "data" ? "data" : "system");
-const FS_META = { ntfs: { t: "NTFS（Windows）" }, ext4: { t: "ext4（Linux）" } };
-const NO_DATA_POOL = "当前主机还没有数据池：请先在「存储池管理」创建，再开始安装。";
+const HEALTH_CHIP = { ok: "emerald", warn: "amber", block: "rose", unknown: "" };
+
+function imageState(state) {
+  if (!IMAGE_STATE_COLOR[state]) return { t: state || "—", c: "" };
+  return { t: im(`state.${state}`), c: IMAGE_STATE_COLOR[state] };
+}
+function purposeText(purpose) {
+  return im(purpose === "data" ? "purpose.data" : "purpose.system");
+}
+function healthMeta(level) {
+  const key = Object.prototype.hasOwnProperty.call(HEALTH_CHIP, level) ? level : "unknown";
+  return { label: im(`health.${key}`), chip: HEALTH_CHIP[key] };
+}
 
 function ImageIcon({ purpose, os }) {
-  const accent = PURPOSE_META[purpose].c;
+  useTranslation();
+  const accent = PURPOSE_COLOR[purpose];
+  const osText = OS_LABEL[os] || os || "";
   return (
     <div style={{ width: 44, height: 44, borderRadius: 8, background: `var(--${accent}-soft)`, border: `1px solid oklch(0.55 0.1 ${accent === "violet" ? 290 : 200} / 0.4)`, display: "grid", placeItems: "center", color: `var(--${accent})`, flexShrink: 0 }}
-      role="img" aria-label={purpose === "data" ? PURPOSE_META.data.t : `${(OS_META[os] || { t: os || "" }).t} ${PURPOSE_META.system.t}`}>
+      role="img" aria-label={purpose === "data" ? purposeText("data") : `${osText} ${purposeText("system")}`}>
       {purpose === "data" ? <Icons.Disk size={22}/> : os === "linux" ? <Icons.Linux size={22}/> : os === "windows" ? <Icons.Windows size={20}/> : <Icons.Layers size={22}/>}
     </div>
   );
@@ -66,8 +89,11 @@ const linkStyle = { background: "none", border: 0, padding: 0, color: "var(--cya
 // 安装中的镜像在列表里就是一张卡片；失败时直接在卡片上重试或放弃。
 // 用的是已登记的客户机时点名称可跳到客户机详情，手填 MAC 的没有详情可看。
 function InstallationCard({ session: s, terminal, onOpen, onOpenTerminal, onRetry, onAbandon }) {
+  useTranslation();
   const failed = s.phase === "failed";
   const terminalName = String(terminal?.Name || "").trim();
+  const errText = textFromCode(s.error_code, s.error_args, s.error);
+  const progressText = textFromCode(s.message_code, s.message_args, s.message);
   return (
     <div data-install-card onClick={onOpen} className="card" style={{ padding: 16, cursor: "pointer", borderColor: failed ? "oklch(0.55 0.14 18 / 0.5)" : undefined }}>
       <div style={{ display: "flex", alignItems: "flex-start", gap: 12 }}>
@@ -75,27 +101,27 @@ function InstallationCard({ session: s, terminal, onOpen, onOpenTerminal, onRetr
         <div style={{ flex: 1, minWidth: 0 }}>
           <div className="ellip" style={{ fontSize: 14, fontWeight: 600 }} title={s.name}>{s.name}</div>
           <div className="mono meta ellip" style={{ marginTop: 2 }}>
-            ISO 安装 · {terminal
-              ? <><button style={linkStyle} title="查看这台客户机" onClick={e => { e.stopPropagation(); onOpenTerminal(); }}>客户机 {terminalName || fmtMac(s.mac)}</button>{terminalName && ` · ${fmtMac(s.mac)}`}</>
-              : `客户机 ${fmtMac(s.mac)}`}
+            {im("isoInstall")}{terminal
+              ? <><button style={linkStyle} title={im("viewClient")} onClick={e => { e.stopPropagation(); onOpenTerminal(); }}>{im("clientNamed", { name: terminalName || fmtMac(s.mac) })}</button>{terminalName && ` · ${fmtMac(s.mac)}`}</>
+              : im("clientNamed", { name: fmtMac(s.mac) })}
           </div>
         </div>
         <InstallationPhase session={s}/>
       </div>
       {failed ? (
-        <div style={{ marginTop: 10, color: "var(--rose)", fontSize: 13, overflowWrap: "anywhere", display: "-webkit-box", WebkitLineClamp: 2, WebkitBoxOrient: "vertical", overflow: "hidden" }} title={s.error}>
-          {s.error || "安装未完成"}
+        <div style={{ marginTop: 10, color: "var(--rose)", fontSize: 13, overflowWrap: "anywhere", display: "-webkit-box", WebkitLineClamp: 2, WebkitBoxOrient: "vertical", overflow: "hidden" }} title={errText}>
+          {errText || im("installIncomplete")}
         </div>
       ) : (
         <div style={{ marginTop: 10 }}>
           {installationShowsProgress(s) && <div className="bar cyan" style={{ marginBottom: 4 }}><span style={{ width: `${s.progress}%` }}/></div>}
-          <div className="meta">{s.message || installationPhaseLabel(s.phase)}</div>
+          <div className="meta">{progressText || installationPhaseLabel(s.phase)}</div>
         </div>
       )}
       {failed && (
         <div className="row" style={{ marginTop: 12, justifyContent: "flex-end", gap: 8 }}>
-          <button className="btn ghost" onClick={e => { e.stopPropagation(); onAbandon(); }}>放弃</button>
-          <button className="btn primary" onClick={e => { e.stopPropagation(); onRetry(); }}>重试</button>
+          <button className="btn ghost" onClick={e => { e.stopPropagation(); onAbandon(); }}>{im("abandon")}</button>
+          <button className="btn primary" onClick={e => { e.stopPropagation(); onRetry(); }}>{im("retry")}</button>
         </div>
       )}
     </div>
@@ -103,6 +129,7 @@ function InstallationCard({ session: s, terminal, onOpen, onOpenTerminal, onRetr
 }
 
 function PageImages() {
+  const { t } = useTranslation();
   const store = useStore();
   const conf = useConfirm();
   const { route, goto } = store;
@@ -121,7 +148,8 @@ function PageImages() {
   const [form, setForm] = useState({});
   const [isoStep, setIsoStep] = useState(0);
   const [isoMeta, setIsoMeta] = useState(null);
-  const isoWarning = isoMeta?.editions?.find(e => e.index === Number(form.edition_index))?.warning;
+  const selectedIsoEdition = isoMeta?.editions?.find(e => e.index === Number(form.edition_index));
+  const isoWarning = selectedIsoEdition ? textFromCode(selectedIsoEdition.warning_code, selectedIsoEdition.warning_args, selectedIsoEdition.warning) : "";
   const [isoError, setIsoError] = useState("");
   // 第 3 步表单很长，报错放在正文末尾并滚到可见，否则点了按钮像没反应。
   const isoErrorRef = useRef(null);
@@ -162,9 +190,9 @@ function PageImages() {
   const installTerminalsRes = useResource(() => (installMacs ? api.listTerminals() : Promise.resolve(null)), [installMacs]);
   const terminalByMac = Object.fromEntries((installTerminalsRes.data?.items || []).map(t => [normMac(t.MAC), t]));
   // 后端会拒绝这些客户机，向导里提前置灰；修改原安装的设置时，原来那台仍可选。
-  const isoClientBlocked = (t) => {
-    const busy = pendingInstalls.find(s => s.id !== recreating?.id && normMac(s.mac) === normMac(t.MAC));
-    return busy ? `正在安装「${busy.name}」` : t.State === "online" ? "运行中" : t.IsSuper ? "超管机" : "";
+  const isoClientBlocked = (client) => {
+    const busy = pendingInstalls.find(s => s.id !== recreating?.id && normMac(s.mac) === normMac(client.MAC));
+    return busy ? im("installingNamed", { name: busy.name }) : client.State === "online" ? im("running") : client.IsSuper ? im("superClient") : "";
   };
   usePolling(installationsRes.reload, { intervalMs: 3000, active: pendingInstalls.some(s => s.phase !== "failed") });
   const published = installations.filter(s => s.phase === "ready").map(s => s.id).join(",");
@@ -215,20 +243,20 @@ function PageImages() {
   };
   const setPurpose = async (purpose) => {
     if (!selImage || purpose === purposeOf(selImage)) return;
-    await run(() => api.setImagePurpose(selImage.ID, { purpose }), `${selImage.Name} 已改为${PURPOSE_META[purpose].t}`, { reload: loadImages, errMsg: "修改用途失败" });
+    await run(() => api.setImagePurpose(selImage.ID, { purpose }), im("purposeChanged", { name: selImage.Name, purpose: purposeText(purpose) }), { reload: loadImages, errMsg: im("purposeChangeFailed") });
   };
   const openBlank = () => { setForm({ name: "", size_gib: 100, filesystem: "ntfs", label: "" }); setModal("blank"); };
   const doCreateBlank = async () => {
     const name = (form.name || "").trim();
-    if (!name) { store.toast("请输入数据盘名称", "err"); return; }
+    if (!name) { store.toast(im("needDataName"), "err"); return; }
     const gib = Number(form.size_gib);
-    if (!(gib >= 1)) { store.toast("大小至少 1 GiB", "err"); return; }
+    if (!(gib >= 1)) { store.toast(im("sizeMin"), "err"); return; }
     // 名称原样提交，服务端折成 ASCII 数据集 ID；卷标只在填写时提交，留空即同名称。
     const body = { name, size_bytes: Math.round(gib * GiB), filesystem: form.filesystem || "ntfs" };
     const label = (form.label || "").trim();
     if (label) body.label = label;
     if (await run(() => api.createBlankImage(body),
-      `数据盘 ${name} 创建任务已提交`, { reload: loadImages, errMsg: "创建失败" })) setModal(null);
+      im("blankSubmitted", { name }), { reload: loadImages, errMsg: im("createFailed") })) setModal(null);
   };
   const openImport = async (kind = "import", original = null) => {
     setRecreating(original); setInstallConflict(null);
@@ -245,7 +273,7 @@ function PageImages() {
         const localNode = (roster?.items || []).find(n => n.is_self)?.id;
         const pools = (p?.items || []).filter(p => p.Role === 'data' && (!localNode || p.ServerID === localNode));
         setIsoPools(pools); setIsoClients(t?.items || []);
-      } catch (e) { setIsoError(e.message || "无法读取存储池和客户机，请重试"); }
+      } catch (e) { setIsoError(e.message || im("poolsClientsFailed")); }
     }
     if (original) {
       try { const r = await api.listInstallationSources(); setSources({...r, items:(r.items || []).map(f => ({...f,size:f.size_bytes,format:'ISO'}))}); }
@@ -256,7 +284,7 @@ function PageImages() {
         const meta = await api.inspectInstallationISO(original.source_path);
         setIsoMeta(meta);
         setForm(f => ({...f, size_gib: Math.max(Number(f.size_gib) || 0, meta.recommended_size_gib), edition_index: meta.editions?.some(e => e.index === Number(f.edition_index)) ? Number(f.edition_index) : defaultEdition(meta.editions)}));
-      } catch (e) { setIsoStep(0); setIsoError(`原安装文件识别不了：${e.message || "请重新选择安装文件"}`); }
+      } catch (e) { setIsoStep(0); setIsoError(im("originalIsoBad", { detail: e.message || im("reselectIso") })); }
       finally { setIsoBusy(false); }
     }
     try {
@@ -275,18 +303,18 @@ function PageImages() {
   const uploadFile = async (file) => {
     if (!file) return;
     if ((modal === "iso") !== /\.iso$/i.test(file.name)) {
-      setUp({name: file.name, size: file.size, sent: 0, state: "error", error: modal === "iso" ? "请选择 ISO 安装文件" : "ISO 是安装介质，请使用「从 ISO 创建」"});
+      setUp({name: file.name, size: file.size, sent: 0, state: "error", error: modal === "iso" ? im("needIso") : im("isoUseWizard")});
       return;
     }
     // 池装不下就当场拒绝，否则传完几十 G 才在导入时被拒。
     if (importPoolAvail != null && file.size > importPoolAvail) {
       setUp({ name: file.name, size: file.size, sent: 0, state: "error",
-        error: `存储池放不下：文件 ${fmtGiB(file.size)}，可用 ${fmtGiB(importPoolAvail)}` });
+        error: im("poolTooSmall", { file: fmtGiB(file.size), free: fmtGiB(importPoolAvail) }) });
       return;
     }
     if (importDirFree != null && file.size > importDirFree) {
       setUp({ name: file.name, size: file.size, sent: 0, state: "error",
-        error: `导入目录空间不足：${importDir} 剩余 ${fmtGiB(importDirFree)}，本次上传需要 ${fmtGiB(file.size)}。请先清理存储池` });
+        error: im("importDirFull", { dir: importDir, free: fmtGiB(importDirFree), file: fmtGiB(file.size) }) });
       return;
     }
     stopUpload();
@@ -299,7 +327,7 @@ function PageImages() {
       // 带上修改时间，服务端据此区分「同一个文件重选」和「同名同大小的另一个文件」，续错会拼出坏文件。
       session = await api.beginUpload({ file_name: file.name, size_bytes: file.size, last_modified: file.lastModified });
     } catch (e) {
-      if (live()) setUp(u => ({ ...u, state: "error", error: e.message || "无法开始上传" }));
+      if (live()) setUp(u => ({ ...u, state: "error", error: e.message || im("uploadStartFailed") }));
       return;
     }
     if (!live()) return;
@@ -325,7 +353,7 @@ function PageImages() {
       } catch (e) {
         if (!live()) return;
         if (retriesLeft-- <= 0) {
-          setUp(u => ({ ...u, state: "error", error: e.message || "上传中断" }));
+          setUp(u => ({ ...u, state: "error", error: e.message || im("uploadInterrupted") }));
           return;
         }
         // 断开后先问服务器已收到多少再续，否则可能重写或跳过一段，留下长度正确但内容损坏的文件。
@@ -336,7 +364,7 @@ function PageImages() {
           setUp(u => ({ ...u, sent: offset }));
         } catch (e2) {
           if (!live()) return;
-          setUp(u => ({ ...u, state: "error", error: e2.message || "上传会话已失效，请重新上传" }));
+          setUp(u => ({ ...u, state: "error", error: e2.message || im("uploadSessionDead") }));
           return;
         }
       }
@@ -355,8 +383,8 @@ function PageImages() {
   const closeImport = () => { stopUpload(); setModal(null); };
   // Esc、点遮罩、取消都走这里：截图工具常用 Esc 退出，上传中先问一句，免得几 G 的上传悄悄停掉。
   const requestCloseImport = async () => {
-    if (up && up.state === "uploading" && !(await conf.ask({ title: "中断上传？", confirmText: "中断上传",
-      message: `文件还在上传（${fmtGiB(up.sent)} / ${fmtGiB(up.size)}）。关闭后上传会停下，已传的部分留在服务器上，之后重新选择同一个文件可以接着传。` }))) return;
+    if (up && up.state === "uploading" && !(await conf.ask({ title: im("interruptTitle"), confirmText: im("interrupt"),
+      message: im("interruptMessage", { sent: fmtGiB(up.sent), size: fmtGiB(up.size) }) }))) return;
     closeImport();
   };
 
@@ -377,32 +405,33 @@ function PageImages() {
         setIsoMeta(meta);
         setForm(f => ({...f, name: f.name || normalizeImageName(baseName(f.source_path)), size_gib: Math.max(Number(f.size_gib) || 0, meta.recommended_size_gib), edition_index: meta.editions?.some(e => e.index === Number(f.edition_index)) ? Number(f.edition_index) : defaultEdition(meta.editions)}));
         setIsoStep(1);
-      } catch (e) { setIsoError(e.message || "无法识别 ISO，请使用支持的官方安装文件"); }
+      } catch (e) { setIsoError(e.message || im("isoUnrecognized")); }
       finally { setIsoBusy(false); }
       return;
     }
-    if (!isoPools.length) { setIsoError(NO_DATA_POOL); return; }
-    const missing = !form.name?.trim() ? "请填写镜像名称"
-      : !form.username?.trim() ? "请填写初始账户"
-      : (form.password || "").length < 8 ? `初始密码至少 8 位，现在 ${(form.password || "").length} 位`
-      : !(Number(form.size_gib) >= isoMeta.recommended_size_gib) ? `系统盘至少 ${isoMeta.recommended_size_gib} GiB` : "";
+    if (!isoPools.length) { setIsoError(im("noDataPool")); return; }
+    const passwordLen = (form.password || "").length;
+    const missing = !form.name?.trim() ? im("needImageName")
+      : !form.username?.trim() ? im("needAccount")
+      : passwordLen < 8 ? im("passwordMin", { n: passwordLen })
+      : !(Number(form.size_gib) >= isoMeta.recommended_size_gib) ? im("diskMin", { n: isoMeta.recommended_size_gib }) : "";
     if (missing) { setIsoError(missing); return; }
     if (isoStep === 1) { setIsoStep(2); return; }
-    if (!form.mac?.trim() || !form.ip?.trim()) { setIsoError("请填写客户机 MAC 和安装 IP"); return; }
+    if (!form.mac?.trim() || !form.ip?.trim()) { setIsoError(im("needMacIp")); return; }
     setIsoBusy(true);
     try {
       if (recreating && recreating.phase !== "cancelled") {
         const next = await api.cancelInstallation(recreating.id);
-        if (next.phase !== "cancelled") { setIsoError(`请先关闭客户机 ${fmtMac(recreating.mac)}，等原来的安装清理完再创建。`); return; }
+        if (next.phase !== "cancelled") { setIsoError(im("closeClient", { mac: fmtMac(recreating.mac) })); return; }
         setRecreating(next);
       }
       await api.createInstallation({source_path: form.source_path, source_fingerprint: isoMeta.fingerprint, edition_index: Number(form.edition_index), name: form.name.trim(), size_gib: Number(form.size_gib), mac: form.mac.trim(), ip: form.ip.trim(), netmask: form.netmask, gateway: form.gateway || "", dns1: form.dns1 || "", username: form.username.trim(), password: form.password});
       onMutation.emit();
       await installationsRes.reload();
       setModal(null); setForm({}); setRecreating(null);
-      store.toast(`安装已开始，请启动客户机 ${form.mac.trim()} 进行 UEFI 网络启动；进度显示在镜像列表里`, "ok");
+      store.toast(im("installStarted", { mac: form.mac.trim() }), "ok");
     } catch (e) {
-      setIsoError(e.message || "无法创建安装任务");
+      setIsoError(e.message || im("installCreateFailed"));
       const current = await api.listInstallations().catch(() => null);
       const mac = String(form.mac || '').replace(/[^a-z0-9]/gi,'').toUpperCase();
       setInstallConflict(current?.items?.find(s => !['ready','cancelled'].includes(s.phase) && (s.mac === mac || s.name === form.name.trim())) || null);
@@ -420,54 +449,70 @@ function PageImages() {
 
   const doImport = async () => {
     const name = (form.name || "").trim(), source = (form.source_path || "").trim();
-    if (!name) { store.toast("请输入镜像名称", "err"); return; }
+    if (!name) { store.toast(im("needImportName"), "err"); return; }
     if (!source) {
-      store.toast(importMode === "server" ? "请先在服务器目录里选一个文件"
-        : up && up.state === "uploading" ? "文件还在上传中，传完就能导入"
-        : up && up.state === "error" ? "上传没成功，请重新选择文件"
-          : "请先选择要导入的镜像文件", "err");
+      store.toast(importMode === "server" ? im("pickServerFile")
+        : up && up.state === "uploading" ? im("stillUploading")
+        : up && up.state === "error" ? im("uploadFailedPick")
+          : im("pickImageFile"), "err");
       return;
     }
     const normalizedName = normalizeImageName(name);
-    if (!normalizedName) { store.toast("镜像名称只能包含字母、数字、短横线或下划线", "err"); return; }
+    if (!normalizedName) { store.toast(im("nameChars"), "err"); return; }
     // 机器算出的名称直接规范化，不退回让用户重填。
     if (normalizedName !== name) {
       setForm(prev => ({ ...prev, name: normalizedName }));
-      store.toast(`镜像名称已规范化为 ${normalizedName}`, "info");
+      store.toast(im("nameNormalized", { name: normalizedName }), "info");
     }
     // 刚上传的源文件导完就删，留着白占几十 G；运维自己放的文件不走这条路，不会被误删。
     if (await run(() => api.importImage({ name: normalizedName, source_path: source, os_type: form.os_type,
       purpose: form.purpose || "system", delete_source_after: importMode === "upload" }),
-      `镜像 ${normalizedName} 导入任务已提交`, { reload: loadImages, errMsg: "导入失败" })) setModal(null);
+      im("importSubmitted", { name: normalizedName }), { reload: loadImages, errMsg: im("importFailed") })) setModal(null);
   };
   const doDeleteImage = async () => {
     if (!selImage) return;
     const refs = await groupsReferencing(g => g.SystemImageID === selImage.ID);
     if (refs.length) {
-      await conf.ask({ title: "无法删除镜像", notice: true,
-        message: `${selImage.Name} 正被分组 ${namesClause(refs)} 用作系统盘。\n请先在分组中改绑其他镜像，再删除。` });
+      await conf.ask({ title: im("cannotDeleteImage"), notice: true,
+        message: im("imageInUse", { name: selImage.Name, groups: namesClause(refs) }) });
       return;
     }
-    const ok = await conf.ask({ title: "删除镜像", danger: true,
-      message: `删除 ${selImage.Name}？其全部配置与还原点将一并删除。若被分组用作数据盘，删除会失败。` });
+    const ok = await conf.ask({ title: im("deleteImage"), danger: true,
+      message: im("deleteImageMessage", { name: selImage.Name }) });
     if (!ok) return;
     // 删除后选中会落到列表里下一个镜像，不关弹窗就变成了别的镜像的详情。
-    if (await run(() => api.deleteImage(selImage.ID), "镜像已删除", { reload: loadImages, errMsg: "删除失败" })) setModal(null);
+    if (await run(() => api.deleteImage(selImage.ID), im("imageDeleted"), { reload: loadImages, errMsg: im("deleteFailed") })) setModal(null);
+  };
+
+  const serverDirHint = () => {
+    if (!sources) return im("serverReading");
+    const head = sources.node
+      ? im("serverHintNode", { node: sources.node, dir: sources.import_dir })
+      : im("serverHintHost", { dir: sources.import_dir });
+    return head
+      + (modal === "iso" ? im("serverIsoKeep") : im("serverHaFail"))
+      + (sources.pool_available != null ? im("poolFree", { size: fmtGiB(sources.pool_available) }) : "");
+  };
+  const localUploadHint = () => {
+    const head = nodes.length > 1 ? im("uploadCluster") : (modal === "iso" ? im("uploadIsoReady") : im("uploadReady"));
+    return head + im("uploadResume")
+      + (importDirFree != null ? im("importDirFree", { dir: importDir, size: fmtGiB(importDirFree) }) : "")
+      + (importPoolAvail != null ? im("poolFree", { size: fmtGiB(importPoolAvail) }) : "");
   };
 
   return (
     <div className="fade-in" style={{ display: "flex", flexDirection: "column", gap: 14 }}>
       <div className="tabs" style={{flexWrap:'wrap'}}>
-        {[["images", "镜像", images.length], ["configs", "配置"], ["reductions", "还原点"]].map(([v, label, n]) => (
+        {[["images", im("tabImages"), images.length], ["configs", im("tabConfigs")], ["reductions", im("tabRestore")]].map(([v, label, n]) => (
           <div key={v} role="button" className={`tab ${tab === v ? "active" : ""}`} onClick={() => setTab(v)}>
             {label}{n != null && <span className="count">{n}</span>}
           </div>
         ))}
         <div style={{ flex: 1 }}/>
         {tab === "images" && <>
-          <button className="btn" style={{ marginBottom: 6 }} onClick={openBlank}><Icons.Disk size={12}/> 新建数据盘</button>
-          <button className="btn" style={{ marginBottom: 6, marginLeft: 6 }} onClick={() => openImport("iso")}>从 ISO 创建</button>
-          <button className="btn primary" style={{ marginBottom: 6, marginLeft: 6 }} onClick={() => openImport()}><Icons.Plus size={12}/> 导入镜像</button>
+          <button className="btn" style={{ marginBottom: 6 }} onClick={openBlank}><Icons.Disk size={12}/> {im("newDataDisk")}</button>
+          <button className="btn" style={{ marginBottom: 6, marginLeft: 6 }} onClick={() => openImport("iso")}>{im("createFromIso")}</button>
+          <button className="btn primary" style={{ marginBottom: 6, marginLeft: 6 }} onClick={() => openImport()}><Icons.Plus size={12}/> {im("importImage")}</button>
         </>}
       </div>
 
@@ -476,16 +521,16 @@ function PageImages() {
         onPick={(imageId, configId) => setRedPick({ imageId, configId })}/>}
 
       {tab === "images" && <div className="row" style={{ gap: 8 }}>
-        <Select aria-label="按用途筛选" value={purposeF} onChange={setPurposeF} style={{ width: 140 }}
-          options={[{ value: "all", label: "全部用途" }, { value: "system", label: "系统盘镜像" }, { value: "data", label: "数据盘镜像" }]}/>
-        <Select aria-label="按系统筛选" value={osF} onChange={setOsF} style={{ width: 130 }}
-          options={[{ value: "all", label: "全部系统" }, { value: "windows", label: "Windows" }, { value: "linux", label: "Linux" }]}/>
-        <SearchBox value={q} onChange={setQ} placeholder="搜索镜像名称"/>
+        <Select aria-label={im("filterPurpose")} value={purposeF} onChange={setPurposeF} style={{ width: 140 }}
+          options={[{ value: "all", label: im("allPurposes") }, { value: "system", label: purposeText("system") }, { value: "data", label: purposeText("data") }]}/>
+        <Select aria-label={im("filterOs")} value={osF} onChange={setOsF} style={{ width: 130 }}
+          options={[{ value: "all", label: im("allSystems") }, { value: "windows", label: "Windows" }, { value: "linux", label: "Linux" }]}/>
+        <SearchBox value={q} onChange={setQ} placeholder={im("searchImages")}/>
       </div>}
 
       {tab === "images" && installationsRes.error && (
-        <div role="alert" aria-label="安装进度读取失败" className="hint">
-          安装进度读取失败：{installationsRes.error} <button className="btn" onClick={installationsRes.reload}>重试</button>
+        <div role="alert" aria-label={im("installProgressFailed")} className="hint">
+          {im("installProgressDetail", { error: installationsRes.error })} <button className="btn" onClick={installationsRes.reload}>{im("retry")}</button>
         </div>
       )}
       {installDetail && <InstallationDetails key={installDetail.id} id={installDetail.id} intent={installDetail.intent}
@@ -499,8 +544,8 @@ function PageImages() {
         ))}
         {filtered.map(img => {
           const active = selImageId === img.ID;
-          const os = OS_META[img.OSType] || { t: img.OSType || "—" };
-          const st = IMG_STATE[img.State] || { t: img.State || "—", c: "" };
+          const osName = OS_LABEL[img.OSType] || img.OSType || "—";
+          const st = imageState(img.State);
           return (
             <div key={img.ID} onClick={() => openImageDetail(img.ID)} className="card" style={{
               padding: 16, cursor: "pointer",
@@ -512,23 +557,23 @@ function PageImages() {
                 <div style={{ flex: 1, minWidth: 0 }}>
                   <div className="ellip" style={{ fontSize: 14, fontWeight: 600 }}>{img.Name}</div>
                   {/* 同时给逻辑大小和实占：只给一个数会被读成「这个镜像占了池这么多」。 */}
-                  <div className="mono meta" style={{ marginTop: 2 }}>逻辑 {fmtGiB(img.Size)} · 实占 {img.Used == null ? "—" : fmtGiB(img.Used)}</div>
+                  <div className="mono meta" style={{ marginTop: 2 }}>{im("logicalUsed", { size: fmtGiB(img.Size), used: img.Used == null ? "—" : fmtGiB(img.Used) })}</div>
                 </div>
                 <span className={`chip ${st.c}`}>{img.State === "importing" && <span className="dot cyan"/>}{st.t}</span>
               </div>
               {img.State === "importing" && (() => {
                 const task = importTaskOf(img.ID);
                 return (
-                  <div style={{ marginTop: 10 }} onClick={e => { e.stopPropagation(); goto("tasks"); }} title="点击查看任务详情">
+                  <div style={{ marginTop: 10 }} onClick={e => { e.stopPropagation(); goto("tasks"); }} title={im("viewTaskTitle")}>
                     <div className="bar cyan"><span style={{ width: `${task?.progress || 0}%` }}/></div>
-                    <div className="meta" style={{ marginTop: 4 }}>{task ? `导入中 ${task.progress}%` : "导入排队中"} · 查看任务</div>
+                    <div className="meta" style={{ marginTop: 4 }}>{task ? im("importingProgress", { n: task.progress }) : im("importQueued")}{im("viewTaskSuffix")}</div>
                   </div>
                 );
               })()}
               <div style={{ marginTop: 12, display: "flex", justifyContent: "space-between", alignItems: "center" }} className="meta">
                 <span className="row" style={{ gap: 6 }}>
-                  <span className="chip">{os.t}</span>
-                  <span className={`chip ${PURPOSE_META[purposeOf(img)].c}`}>{PURPOSE_META[purposeOf(img)].t}</span>
+                  <span className="chip">{osName}</span>
+                  <span className={`chip ${PURPOSE_COLOR[purposeOf(img)]}`}>{purposeText(purposeOf(img))}</span>
                 </span>
                 <span className="mono">{fmtDateTime(img.CreatedAt)}</span>
               </div>
@@ -537,25 +582,25 @@ function PageImages() {
         })}
         {!filtered.length && !installCards.length && (
           <div className="card" style={{ padding: 40, textAlign: "center", color: "var(--fg-faint)", fontSize: 13, gridColumn: "1 / -1" }}>
-            {loading ? "加载中…" : error ? `加载失败：${error}` : images.length ? "没有符合筛选条件的镜像" : "暂无镜像 · 可导入现有镜像、从 ISO 创建系统镜像或新建数据盘"}
+            {loading ? im("loading") : error ? im("loadFailed", { error }) : images.length ? im("noMatch") : im("noImages")}
           </div>
         )}
       </div>}
 
-      <Modal open={modal === "image"} onClose={() => setModal(null)} title={selImage ? selImage.Name : "镜像详情"} size="lg"
+      <Modal open={modal === "image"} onClose={() => setModal(null)} title={selImage ? selImage.Name : im("imageDetail")} size="lg"
         footer={selImage && <>
-          <button className="btn" onClick={() => setModal("export")}><Icons.Download size={12}/> 导出镜像</button>
-          <button className="btn danger" onClick={doDeleteImage}><Icons.Trash size={12}/> 删除镜像</button>
+          <button className="btn" onClick={() => setModal("export")}><Icons.Download size={12}/> {im("exportImage")}</button>
+          <button className="btn danger" onClick={doDeleteImage}><Icons.Trash size={12}/> {im("deleteImage")}</button>
         </>}>
         {!selImage ? (
-          <div style={{ padding: "4px 0", fontSize: 13, color: "var(--fg-faint)" }}>未选中镜像</div>
+          <div style={{ padding: "4px 0", fontSize: 13, color: "var(--fg-faint)" }}>{im("noneSelected")}</div>
         ) : (
           <>
             <div className="row" style={{ gap: 10, marginBottom: 12, fontSize: 13 }}>
-              <span className="lbl">用途</span>
-              <Select value={purposeOf(selImage)} aria-label="镜像用途" onChange={setPurpose} style={{ width: 160 }}
-                options={[{ value: "system", label: "系统盘镜像" }, { value: "data", label: "数据盘镜像" }]}/>
-              <span className="hint">{selImage.Origin === "blank" ? "新建的空数据盘" : "导入的镜像"} · 被分组使用时不能改用途</span>
+              <span className="lbl">{im("purposeLabel")}</span>
+              <Select value={purposeOf(selImage)} aria-label={im("purposeAria")} onChange={setPurpose} style={{ width: 160 }}
+                options={[{ value: "system", label: purposeText("system") }, { value: "data", label: purposeText("data") }]}/>
+              <span className="hint">{im("purposeLocked", { origin: selImage.Origin === "blank" ? im("originBlank") : im("originImported") })}</span>
             </div>
             {purposeOf(selImage) === "system" && <ImageHealthCard imageId={selImage.ID}/>}
             {purposeOf(selImage) === "system" && selImage.OSType === "windows" && <RecoveryEnvironment imageId={selImage.ID}/>}
@@ -567,52 +612,47 @@ function PageImages() {
 
       {/* 导入镜像 */}
       {modal === "export" && selImage && <ExportModal busy={busy} run={run} onClose={() => setModal("image")}
-        title={`导出镜像 · ${selImage.Name}`}
-        source="导出内容为镜像导入时的初始数据，不包含各配置及还原点中的变更；如需导出某一还原点，请在「还原点」页签中操作。"
+        title={im("exportTitle", { name: selImage.Name })}
+        source={im("exportSource")}
         ticket={(gzip) => api.exportImageTicket(selImage.ID, gzip)}
         toDir={() => api.exportImage(selImage.ID)}/>}
 
-      <Modal open={modal === "import" || modal === "iso"} onClose={() => !busy && !isoBusy && requestCloseImport()} title={modal === "iso" ? "从 ISO 创建系统镜像" : "导入镜像"}
-        footer={<><button className="btn" disabled={busy || isoBusy} onClick={requestCloseImport}>取消</button>
-          {modal === "iso" && isoStep > 0 && <button className="btn" disabled={isoBusy} onClick={() => {setIsoError("");setIsoStep(isoStep-1);}}>上一步</button>}
+      <Modal open={modal === "import" || modal === "iso"} onClose={() => !busy && !isoBusy && requestCloseImport()} title={modal === "iso" ? im("isoTitle") : im("importTitle")}
+        footer={<><button className="btn" disabled={busy || isoBusy} onClick={requestCloseImport}>{t("common.cancel")}</button>
+          {modal === "iso" && isoStep > 0 && <button className="btn" disabled={isoBusy} onClick={() => {setIsoError("");setIsoStep(isoStep-1);}}>{im("previous")}</button>}
           {/* 源路径要上传完成才有，传完之前按钮禁用并说明在等什么。 */}
           <button className="btn primary" onClick={modal === "iso" ? advanceISO : doImport}
             disabled={busy || isoBusy || (isoStep === 0 && (importMode === "server" ? !form.source_path : (!up || up.state !== "done")))}>
-            {isoBusy ? "处理中…" : modal === "iso" ? ["识别并继续","下一步","创建安装任务"][isoStep] : busy ? "提交中…" : importMode === "upload" && up && up.state === "uploading" ? "上传中…" : "导入"}
+            {isoBusy ? im("working") : modal === "iso" ? [im("isoRecognize"), im("next"), im("createInstall")][isoStep] : busy ? im("submitting") : importMode === "upload" && up && up.state === "uploading" ? im("uploading") : im("import")}
           </button></>}>
         {modal === "iso" && <>
-          <ol aria-label="创建步骤" className="row" style={{ listStyle: "none", margin: "0 0 12px", padding: 0, gap: 6, flexWrap: "wrap" }}>
-            {["选择安装文件", "设置系统", "选择安装客户机"].map((label, i) => (
+          <ol aria-label={im("stepsLabel")} className="row" style={{ listStyle: "none", margin: "0 0 12px", padding: 0, gap: 6, flexWrap: "wrap" }}>
+            {[im("stepFile"), im("stepSystem"), im("stepClient")].map((label, i) => (
               <li key={label} aria-current={i === isoStep ? "step" : undefined} className={`chip ${i === isoStep ? "cyan" : i < isoStep ? "emerald" : ""}`}>{i + 1} {label}</li>
             ))}
           </ol>
-          {recreating && <p className="hint">已沿用原安装设置，初始密码需要重新填写{recreating.phase !== "cancelled" ? "；创建时会先清理原来那次安装" : ""}。</p>}
-          {isoStep === 0 && <p className="hint row" style={{ gap: 6 }}>支持官方 Windows 10/11、Windows Server 2016 及以上（x64）、Ubuntu 24.04 LTS，以及 CentOS / RHEL / Rocky Linux / AlmaLinux 7/8/9 完整安装 DVD。
-            <Tip label="安装要求" text="客户机需使用 UEFI 网络启动并关闭 Secure Boot；Linux 安装所需组件须由 ISO 提供，无需访问外网；不支持缺少离线软件包的网络安装 ISO。安装完成后自动关机，再次开机验证成功才会发布镜像。"/></p>}
+          {recreating && <p className="hint">{im("reusedSettings")}{recreating.phase !== "cancelled" ? im("reusedCleanup") : ""}{im("reusedEnd")}</p>}
+          {isoStep === 0 && <p className="hint row" style={{ gap: 6 }}>{im("supported")}
+            <Tip label={im("requirementsLabel")} text={im("requirements")}/></p>}
         </>}
-        {modal !== "iso" && <Field label="镜像名称" required><input className="input" style={{ width: "100%" }} value={form.name || ""} onChange={e => setForm({ ...form, name: e.target.value })} placeholder="Win11-Pro-2026Q1"/></Field>}
+        {modal !== "iso" && <Field label={im("imageName")} required><input className="input" style={{ width: "100%" }} value={form.name || ""} onChange={e => setForm({ ...form, name: e.target.value })} placeholder="Win11-Pro-2026Q1"/></Field>}
         {(modal !== "iso" || isoStep === 0) && <>
-        {recreating && form.source_path && <p className="hint mono" style={{overflowWrap:'anywhere'}}>原安装文件：{form.source_path}</p>}
+        {recreating && form.source_path && <p className="hint mono" style={{overflowWrap:'anywhere'}}>{im("originalFile", { path: form.source_path })}</p>}
         {/* 两条路的取舍见 importMode 处注释；服务器目录这条必须写明是哪台。 */}
         <div className="row" style={{ gap: 0, marginBottom: 10 }}>
           <div className="btn-group">
             <button type="button" className={`btn ${importMode === "upload" ? "primary" : ""}`}
-              onClick={() => setImportMode("upload")}>从本机上传</button>
+              onClick={() => setImportMode("upload")}>{im("fromLocal")}</button>
             <button type="button" className={`btn ${importMode === "server" ? "primary" : ""}`}
-              onClick={() => { setImportMode("server"); loadImportSources(); }}>从服务器目录</button>
+              onClick={() => { setImportMode("server"); loadImportSources(); }}>{im("fromServer")}</button>
           </div>
         </div>
         {importMode === "server" ? (
-          <Field label="选择服务器上的文件" required
-            hint={sources
-              ? `请把文件放到写入节点（VIP 所在${sources.node ? `的 ${sources.node}` : "的主机"}）的导入目录 ${sources.import_dir}，它就会出现在这里，并自动同步到备用节点。`
-                + (modal === "iso" ? "安装资源保存在当前节点，请保持该节点在线。" : "导入过程中若发生主备切换，任务会失败，可在任务页看到。")
-                + (sources.pool_available != null ? ` · 存储池可用 ${fmtGiB(sources.pool_available)}` : "")
-              : "正在读取服务器目录…"}>
-            <div role="radiogroup" aria-label="服务器上的文件" style={{ border: "1px solid var(--line)", borderRadius: 6, maxHeight: 220, overflowY: "auto" }}>
+          <Field label={im("serverFile")} required hint={serverDirHint()}>
+            <div role="radiogroup" aria-label={im("serverFiles")} style={{ border: "1px solid var(--line)", borderRadius: 6, maxHeight: 220, overflowY: "auto" }}>
               {(sources?.items || []).length === 0 && (
                 <div className="hint" style={{ padding: 12 }}>
-                  {sources?.error || (sources ? "这个目录里还没有可导入的文件" : "读取中…")}
+                  {sources?.error || (sources ? im("serverEmpty") : im("serverLoading"))}
                 </div>
               )}
               {(sources?.items || []).map(f => {
@@ -633,13 +673,7 @@ function PageImages() {
             </div>
           </Field>
         ) : (
-          <Field label="选择本机文件" required
-            hint={(nodes.length > 1
-              ? "上传完成后即可导入，镜像会自动同步到集群所有节点"
-              : (modal === "iso" ? "上传完成后识别系统版本" : "上传完成后即可导入"))
-              + "。支持断点续传：中断后重新选择同一个文件即可接着传。"
-              + (importDirFree != null ? ` · 导入目录 ${importDir} 可用 ${fmtGiB(importDirFree)}` : "")
-              + (importPoolAvail != null ? ` · 存储池可用 ${fmtGiB(importPoolAvail)}` : "")}>
+          <Field label={im("localFile")} required hint={localUploadHint()}>
             <input className="input" type="file" style={{ width: "100%" }} disabled={up && up.state === "uploading"}
               accept={modal === "iso" ? ".iso" : undefined} onChange={e => uploadFile(e.target.files && e.target.files[0])}/>
             {up && (
@@ -653,12 +687,12 @@ function PageImages() {
                 </div>
                 <div className="row" style={{ justifyContent: "space-between", marginTop: 6 }}>
                   <span className={up.state === "error" ? "" : "meta"} style={up.state === "error" ? { color: "var(--rose)", fontSize: 13 } : undefined}>
-                    {up.state === "done" ? (modal === "iso" ? "上传完成，可以识别系统版本了" : "上传完成，可以导入了")
+                    {up.state === "done" ? (modal === "iso" ? im("uploadDoneIso") : im("uploadDone"))
                       : up.state === "error" ? up.error
                         : `${fmtGiB(up.sent)} / ${fmtGiB(up.size)}`}
                   </span>
                   {up.state === "uploading" && (
-                    <button className="btn ghost" style={{ padding: "2px 8px" }} onClick={cancelUpload}>放弃</button>
+                    <button className="btn ghost" style={{ padding: "2px 8px" }} onClick={cancelUpload}>{im("abandon")}</button>
                   )}
                 </div>
               </div>
@@ -667,56 +701,56 @@ function PageImages() {
         )}
 
         </>}
-        {modal === "iso" && isoStep > 0 && <p><strong>{installationOSLabel(isoMeta || {})}{isoMeta?.distribution === "ubuntu-desktop" ? " 桌面版" : isoMeta?.distribution === "ubuntu-server" ? " 服务器版" : ""} · x64</strong></p>}
-        {modal === "iso" && isoStep > 0 && isoWarning && <p className="hint" role="status" aria-label="ISO 兼容性提示" style={{color:"var(--amber)"}}>兼容性提示：{isoWarning}</p>}
-        {modal === "iso" && isoStep === 1 && !isoMeta && <p className="hint" role="status">正在重新识别安装文件 {baseName(form.source_path)}，大文件约需半分钟…</p>}
+        {modal === "iso" && isoStep > 0 && <p><strong>{installationOSLabel(isoMeta || {})}{isoMeta?.distribution === "ubuntu-desktop" ? im("desktopEdition") : isoMeta?.distribution === "ubuntu-server" ? im("serverEdition") : ""} · x64</strong></p>}
+        {modal === "iso" && isoStep > 0 && isoWarning && <p className="hint" role="status" aria-label={im("isoCompat")} style={{color:"var(--amber)"}}>{im("isoCompatPrefix")}{isoWarning}</p>}
+        {modal === "iso" && isoStep === 1 && !isoMeta && <p className="hint" role="status">{im("reinspecting", { file: baseName(form.source_path) })}</p>}
         {modal === "iso" && isoStep === 1 && isoMeta && <>
-          {isoMeta?.editions?.length > 0 && <Field label="系统版本" required><Select aria-label="系统版本" value={String(form.edition_index)} onChange={v => setForm({...form,edition_index:v})} options={isoMeta.editions.map(e => ({value:String(e.index), label:e.core ? `${e.name}（Server Core，无图形界面）` : e.name}))}/></Field>}
-          <Field label="镜像名称" required><input style={{width:"100%"}} className="input" aria-label="镜像名称" value={form.name || ""} onChange={e => setForm({...form,name:e.target.value})}/></Field>
+          {isoMeta?.editions?.length > 0 && <Field label={im("edition")} required><Select aria-label={im("edition")} value={String(form.edition_index)} onChange={v => setForm({...form,edition_index:v})} options={isoMeta.editions.map(e => ({value:String(e.index), label:e.core ? im("editionCore", { name: e.name }) : e.name}))}/></Field>}
+          <Field label={im("imageName")} required><input style={{width:"100%"}} className="input" aria-label={im("imageName")} value={form.name || ""} onChange={e => setForm({...form,name:e.target.value})}/></Field>
           {/* 安装文件和安装盘都在当前主机上，池由主机唯一确定，只做说明不让选。 */}
-          <p className="hint">{isoPools[0] ? `安装到当前主机的数据池「${isoPools[0].Name}」` + (isoPools[0].Capacity ? `，可用 ${fmtGiB(Math.max(0, isoPools[0].Capacity - (isoPools[0].Used || 0)))}` : "") : NO_DATA_POOL}</p>
-          <Field label="系统盘容量（GiB）" required><input style={{width:"100%"}} className="input mono" type="number" aria-label="系统盘容量" min={isoMeta.recommended_size_gib} value={form.size_gib || ""} onChange={e => setForm({...form,size_gib:e.target.value})}/></Field>
-          <Field label="初始账户" required><input style={{width:"100%"}} className="input" autoComplete="off" aria-label="初始账户" value={form.username || ""} onChange={e => setForm({...form,username:e.target.value})}/></Field>
-          <Field label="初始密码" required hint={form.password && form.password.length < 8
-            ? <span style={{color:"var(--rose)"}}>至少 8 位，现在 {form.password.length} 位</span>
-            : "8 至 127 位。此账户用于新系统首次登录，请妥善保存。"}><input style={{width:"100%"}} className="input" type="password" autoComplete="new-password" aria-label="初始密码" value={form.password || ""} onChange={e => setForm({...form,password:e.target.value})}/></Field>
+          <p className="hint">{isoPools[0] ? im("installPool", { name: isoPools[0].Name }) + (isoPools[0].Capacity ? im("installPoolFree", { size: fmtGiB(Math.max(0, isoPools[0].Capacity - (isoPools[0].Used || 0))) }) : "") : im("noDataPool")}</p>
+          <Field label={im("systemDisk")} required><input style={{width:"100%"}} className="input mono" type="number" aria-label={im("systemDiskAria")} min={isoMeta.recommended_size_gib} value={form.size_gib || ""} onChange={e => setForm({...form,size_gib:e.target.value})}/></Field>
+          <Field label={im("account")} required><input style={{width:"100%"}} className="input" autoComplete="off" aria-label={im("account")} value={form.username || ""} onChange={e => setForm({...form,username:e.target.value})}/></Field>
+          <Field label={im("password")} required hint={form.password && form.password.length < 8
+            ? <span style={{color:"var(--rose)"}}>{im("passwordShort", { n: form.password.length })}</span>
+            : im("passwordHint")}><input style={{width:"100%"}} className="input" type="password" autoComplete="new-password" aria-label={im("password")} value={form.password || ""} onChange={e => setForm({...form,password:e.target.value})}/></Field>
         </>}
         {modal === "iso" && isoStep === 2 && <>
-          <Field label="安装客户机" hint="客户机必须已关机；无需提前创建分组或镜像。"><Select aria-label="安装客户机" value={form.terminal_id || ""} onChange={v => {const t=isoClients.find(c => c.ID === v);setForm({...form,terminal_id:v,mac:t?.MAC || "",ip:t?.IP || ""});}} options={[{value:"",label:"手动填写 MAC 和 IP"},...isoClients.map(t => {const why = isoClientBlocked(t); return {value:t.ID,label:`${t.Name || "未命名"} · ${fmtMac(t.MAC)}${why ? `（${why}）` : ""}`,disabled:!!why};})]}/></Field>
-          <Field label="客户机 MAC" required><input style={{width:"100%"}} className="input mono" aria-label="客户机 MAC" placeholder="70:70:FC:05:87:A2" value={form.mac || ""} onChange={e => setForm({...form,mac:e.target.value})}/></Field>
-          <Field label="安装 IP" required hint="填写客户机有线网络中的空闲地址。"><input style={{width:"100%"}} className="input mono" aria-label="安装 IP" value={form.ip || ""} onChange={e => setForm({...form,ip:e.target.value})}/></Field>
-          <Field label="子网掩码" required><input style={{width:"100%"}} className="input mono" aria-label="安装子网掩码" value={form.netmask || ""} onChange={e => setForm({...form,netmask:e.target.value})}/></Field>
-          <Field label="网关" hint="直连且无路由器时留空。"><input style={{width:"100%"}} className="input mono" aria-label="安装网关" value={form.gateway || ""} onChange={e => setForm({...form,gateway:e.target.value})}/></Field>
-          <Field label="DNS"><input style={{width:"100%"}} className="input mono" aria-label="安装 DNS" value={form.dns1 || ""} onChange={e => setForm({...form,dns1:e.target.value})}/></Field>
-          <p className="hint">系统只安装到服务器新建的专用盘；无法唯一确认目标盘时会停止。客户机本地磁盘不参与安装。</p>
+          <Field label={im("installClient")} hint={im("installClientHint")}><Select aria-label={im("installClient")} value={form.terminal_id || ""} onChange={v => {const client=isoClients.find(c => c.ID === v);setForm({...form,terminal_id:v,mac:client?.MAC || "",ip:client?.IP || ""});}} options={[{value:"",label:im("manualMacIp")},...isoClients.map(client => {const why = isoClientBlocked(client); const name = client.Name || im("unnamed"); return {value:client.ID,label:why ? im("clientOptionBlocked", { name, mac: fmtMac(client.MAC), why }) : im("clientOption", { name, mac: fmtMac(client.MAC) }),disabled:!!why};})]}/></Field>
+          <Field label={im("clientMac")} required><input style={{width:"100%"}} className="input mono" aria-label={im("clientMac")} placeholder="70:70:FC:05:87:A2" value={form.mac || ""} onChange={e => setForm({...form,mac:e.target.value})}/></Field>
+          <Field label={im("installIp")} required hint={im("installIpHint")}><input style={{width:"100%"}} className="input mono" aria-label={im("installIp")} value={form.ip || ""} onChange={e => setForm({...form,ip:e.target.value})}/></Field>
+          <Field label={im("netmask")} required><input style={{width:"100%"}} className="input mono" aria-label={im("netmaskAria")} value={form.netmask || ""} onChange={e => setForm({...form,netmask:e.target.value})}/></Field>
+          <Field label={im("gateway")} hint={im("gatewayHint")}><input style={{width:"100%"}} className="input mono" aria-label={im("gatewayAria")} value={form.gateway || ""} onChange={e => setForm({...form,gateway:e.target.value})}/></Field>
+          <Field label="DNS"><input style={{width:"100%"}} className="input mono" aria-label={im("dnsAria")} value={form.dns1 || ""} onChange={e => setForm({...form,dns1:e.target.value})}/></Field>
+          <p className="hint">{im("localDiskNote")}</p>
         </>}
         {modal === "iso" && (isoError || installConflict) && <div ref={isoErrorRef}>
           {isoError && <p role="alert" style={{color:"var(--rose)", overflowWrap:"anywhere"}}>{isoError}</p>}
-          {installConflict && <button className="btn" onClick={() => {closeImport();setInstallDetail({ id: installConflict.id });}}>处理已有安装 · {installConflict.name}</button>}
+          {installConflict && <button className="btn" onClick={() => {closeImport();setInstallDetail({ id: installConflict.id });}}>{im("existingInstall", { name: installConflict.name })}</button>}
         </div>}
-        {modal !== "iso" && <><Field label="操作系统" required><Select value={form.os_type || "windows"} onChange={v => setForm({ ...form, os_type: v })} options={[{ value: "windows", label: "Windows" }, { value: "linux", label: "Linux" }]}/></Field>
-        <Field label="用途" required hint={form.purpose === "data" ? "数据盘镜像：挂给分组作 D 盘等，不烘焙启动脚本、不做引导体检" : "系统盘镜像：分组的启动盘"}>
-          <Select value={form.purpose || "system"} aria-label="用途" onChange={v => setForm({ ...form, purpose: v })} options={[{ value: "system", label: "系统盘镜像" }, { value: "data", label: "数据盘镜像" }]}/>
+        {modal !== "iso" && <><Field label={im("os")} required><Select value={form.os_type || "windows"} onChange={v => setForm({ ...form, os_type: v })} options={[{ value: "windows", label: "Windows" }, { value: "linux", label: "Linux" }]}/></Field>
+        <Field label={im("purposeLabel")} required hint={form.purpose === "data" ? im("purposeDataHint") : im("purposeSystemHint")}>
+          <Select value={form.purpose || "system"} aria-label={im("purposeLabel")} onChange={v => setForm({ ...form, purpose: v })} options={[{ value: "system", label: purposeText("system") }, { value: "data", label: purposeText("data") }]}/>
         </Field></>}
       </Modal>
 
       {/* 新建空数据盘 */}
-      <Modal open={modal === "blank"} onClose={() => !busy && setModal(null)} title="新建数据盘"
-        footer={<><button className="btn" disabled={busy} onClick={() => setModal(null)}>取消</button><button className="btn primary" disabled={busy} onClick={doCreateBlank}>{busy ? "提交中…" : "创建"}</button></>}>
-        <Field label="数据盘名称" required><input className="input" aria-label="数据盘名称" style={{ width: "100%" }} value={form.name || ""} onChange={e => setForm({ ...form, name: e.target.value })} placeholder="games-d"/></Field>
-        <Field label="大小" required hint="稀疏分配，只占实际写入；建好后不能缩小">
+      <Modal open={modal === "blank"} onClose={() => !busy && setModal(null)} title={im("blankTitle")}
+        footer={<><button className="btn" disabled={busy} onClick={() => setModal(null)}>{t("common.cancel")}</button><button className="btn primary" disabled={busy} onClick={doCreateBlank}>{busy ? im("submitting") : im("create")}</button></>}>
+        <Field label={im("dataDiskName")} required><input className="input" aria-label={im("dataDiskName")} style={{ width: "100%" }} value={form.name || ""} onChange={e => setForm({ ...form, name: e.target.value })} placeholder="games-d"/></Field>
+        <Field label={im("size")} required hint={im("sizeHint")}>
           <div className="row" style={{ gap: 8 }}>
-            <input className="input mono" type="number" min="1" step="1" aria-label="大小" style={{ width: 120 }} value={form.size_gib ?? 100} onChange={e => setForm({ ...form, size_gib: e.target.value })}/>
+            <input className="input mono" type="number" min="1" step="1" aria-label={im("size")} style={{ width: 120 }} value={form.size_gib ?? 100} onChange={e => setForm({ ...form, size_gib: e.target.value })}/>
             <span className="mono meta">GiB</span>
             <span style={{ flex: 1 }}/>
             {[100, 200, 500, 1000].map(g => <button key={g} type="button" className={`btn ${Number(form.size_gib) === g ? "primary" : ""}`} style={{ padding: "3px 8px" }} onClick={() => setForm({ ...form, size_gib: g })}>{g}</button>)}
           </div>
         </Field>
-        <Field label="文件系统" required hint={form.filesystem === "ext4" ? "给 Linux 分组用" : "给 Windows 分组用"}>
-          <Select value={form.filesystem || "ntfs"} aria-label="文件系统" onChange={v => setForm({ ...form, filesystem: v })} options={Object.entries(FS_META).map(([value, m]) => ({ value, label: m.t }))}/>
+        <Field label={im("filesystem")} required hint={form.filesystem === "ext4" ? im("fsLinux") : im("fsWindows")}>
+          <Select value={form.filesystem || "ntfs"} aria-label={im("filesystem")} onChange={v => setForm({ ...form, filesystem: v })} options={["ntfs", "ext4"].map(value => ({ value, label: im(`fs.${value}`) }))}/>
         </Field>
-        <Field label="卷标" hint={`客户机里显示的盘名，如「${(form.label || form.name || "游戏盘").trim() || "游戏盘"} (F:)」；留空用数据盘名称。盘符不在这里设，在分组的数据盘「挂载目标」里`}>
-          <input className="input" aria-label="卷标" style={{ width: "100%" }} value={form.label || ""} onChange={e => setForm({ ...form, label: e.target.value })} placeholder="留空 = 数据盘名称"/>
+        <Field label={im("volumeLabel")} hint={im("labelHint", { name: (form.label || form.name || im("sampleVolume")).trim() || im("sampleVolume") })}>
+          <input className="input" aria-label={im("volumeLabel")} style={{ width: "100%" }} value={form.label || ""} onChange={e => setForm({ ...form, label: e.target.value })} placeholder={im("labelPlaceholder")}/>
         </Field>
       </Modal>
 
@@ -726,14 +760,8 @@ function PageImages() {
 }
 
 // 镜像健康卡片（GET /api/images/{id}/health，POST .../health-check）。
-const HEALTH_META = {
-  ok: { label: "健康", chip: "emerald" },
-  warn: { label: "警告", chip: "amber" },
-  block: { label: "阻断", chip: "rose" },
-  unknown: { label: "未知", chip: "" },
-};
-
 function ImageHealthCard({ imageId }) {
+  useTranslation();
   const store = useStore();
   const [report, setReport] = useState(null);
   const [missing, setMissing] = useState(false);
@@ -755,9 +783,9 @@ function ImageHealthCard({ imageId }) {
   // 检查以任务运行，useMutation 跟到结束再回调，避免慢检查时显示旧报告，失败时能说明原因。
   const rerun = () => run(
     () => api.runImageHealthCheck(imageId),
-    "体检任务已发起",
+    im("checkStarted"),
     {
-      errMsg: "体检发起失败",
+      errMsg: im("checkFailed"),
       reload: async () => {
         if (idRef.current !== imageId) return; // 检查期间已切换镜像
         await load();
@@ -765,34 +793,34 @@ function ImageHealthCard({ imageId }) {
     },
   );
 
-  const meta = report ? (HEALTH_META[report.Level] || HEALTH_META.unknown) : null;
+  const meta = report ? healthMeta(report.Level) : null;
   return (
     <div style={{ background: "var(--bg-0)", border: "1px solid var(--line-soft)", borderRadius: 8, padding: "10px 12px", marginBottom: 14 }}>
       <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
-        <span className="lbl">镜像体检</span>
+        <span className="lbl">{im("healthTitle")}</span>
         {report && <span className={`chip ${meta.chip}`}>{meta.label}</span>}
         {report?.PartitionStyle && <span className="chip mono">{report.PartitionStyle.toUpperCase()}</span>}
-        {missing && <span className="chip">暂无报告</span>}
+        {missing && <span className="chip">{im("noReport")}</span>}
         <div style={{ flex: 1 }}/>
         {report && (report.Items || []).length > 0 && (
           <button className="btn ghost" style={{ padding: "2px 8px" }} onClick={() => setExpanded(!expanded)}>
-            {expanded ? "收起" : `明细 ${(report.Items || []).length}`}
+            {expanded ? im("collapse") : im("details", { n: (report.Items || []).length })}
           </button>
         )}
         <button className="btn" style={{ padding: "2px 8px" }} disabled={running} onClick={rerun}>
-          <Icons.Refresh size={11}/> {running ? "体检中…" : "重跑体检"}
+          <Icons.Refresh size={11}/> {running ? im("checking") : im("rerunCheck")}
         </button>
       </div>
       {expanded && report && (
         <div style={{ marginTop: 10, display: "flex", flexDirection: "column", gap: 6 }}>
           {(report.Items || []).map(item => {
-            const m = HEALTH_META[item.level] || HEALTH_META.unknown;
+            const m = healthMeta(item.level);
             return (
               <div key={item.name} style={{ display: "flex", gap: 8, alignItems: "flex-start" }}>
                 <span className={`chip ${m.chip}`} style={{ flexShrink: 0 }}>{m.label}</span>
                 <div>
                   <span className="mono" style={{ fontSize: 12, color: "var(--fg-mute)" }}>{item.name}</span>
-                  <div className="hint">{item.detail}</div>
+                  <div className="hint">{textFromCode(item.detail_code, item.detail_args, item.detail)}</div>
                 </div>
               </div>
             );
@@ -805,6 +833,7 @@ function ImageHealthCard({ imageId }) {
 
 // 详情里只读地概括每个配置：当前用哪个还原点、哪些分组在用；管理去还原点页。
 function ConfigOverview({ image, onManage }) {
+  useTranslation();
   const { data } = useResource(async () => {
     const configs = ((await api.listConfigs(image.ID).catch(() => null)) || {}).items || [];
     const reds = await Promise.all(configs.map(c => api.listReductions(c.ID).then(r => r.items || []).catch(() => [])));
@@ -816,18 +845,18 @@ function ConfigOverview({ image, onManage }) {
   const rows = data || [];
   return (
     <div style={{ marginTop: 14 }}>
-      <div className="lbl" style={{ marginBottom: 8 }}>配置概况</div>
+      <div className="lbl" style={{ marginBottom: 8 }}>{im("overview")}</div>
       <div style={{ display: "flex", flexDirection: "column", gap: 6 }}>
         {rows.map(c => (
           <div key={c.ID} className="row" style={{ gap: 10, border: "1px solid var(--line-soft)", borderRadius: 6, padding: "8px 10px", background: "var(--bg-0)", fontSize: 13 }}>
             <Icons.Cog size={12} style={{ color: "var(--fg-mute)" }}/>
             <span style={{ fontWeight: 600 }}>{c.Name}</span>
-            <span className="meta">当前还原点 {c.current ? redName(c.current) : "—"} · 共 {c.count} 个</span>
-            <span className="meta ellip" style={{ flex: 1 }}><UsageCell users={c.users} empty="没有分组在用"/></span>
-            <button className="btn ghost" style={{ padding: "2px 8px" }} onClick={() => onManage(c)} aria-label={`管理还原点 ${c.Name}`}>管理还原点<Icons.Chevron size={11}/></button>
+            <span className="meta">{im("currentPoint", { name: c.current ? redName(c.current) : "—", n: c.count })}</span>
+            <span className="meta ellip" style={{ flex: 1 }}><UsageCell users={c.users} empty={im("noGroups")}/></span>
+            <button className="btn ghost" style={{ padding: "2px 8px" }} onClick={() => onManage(c)} aria-label={im("manageAria", { name: c.Name })}>{im("manage")}<Icons.Chevron size={11}/></button>
           </div>
         ))}
-        {data && !rows.length && <div className="hint">暂无配置 · 可在「配置」页新建</div>}
+        {data && !rows.length && <div className="hint">{im("noConfigs")}</div>}
       </div>
     </div>
   );
@@ -838,6 +867,7 @@ window.PageImages = PageImages;
 export { PageImages };
 
 function RecoveryEnvironment({ imageId }) {
+  useTranslation();
   const store = useStore();
   const peFile = useRef(null);
   const bcdFile = useRef(null);
@@ -852,12 +882,12 @@ function RecoveryEnvironment({ imageId }) {
   const upload = async (file, bcd) => {
     if (!file) return;
     const fd = new FormData(); fd.append('file', file);
-    await run(() => bcd ? api.uploadPEBCD(fd) : api.uploadWinPE(fd), '恢复环境已上传', { reload });
+    await run(() => bcd ? api.uploadPEBCD(fd) : api.uploadWinPE(fd), im("recoveryUploaded"), { reload });
   };
   return <div className="row" style={{ marginBottom: 12 }}>
-    <span className="lbl">恢复环境</span>
-    <span className="hint">{error || (!data ? '加载中…' : available ? (winre ? '镜像自带，已就绪' : '使用上传的恢复环境') : data.failed ? '镜像缺少可用恢复环境，请上传 WinPE 包' : '首次适配时自动提取镜像自带恢复环境')}</span>
-    {data && !available && data.failed && <><button className="btn" disabled={busy} onClick={() => peFile.current.click()}>上传 WinPE 包</button><input ref={peFile} aria-label="上传 WinPE 包" type="file" accept=".zip" hidden onChange={e => upload(e.target.files[0], false)}/></>}
-    {missingBCD && <><button className="btn" disabled={busy} onClick={() => bcdFile.current.click()}>上传启动配置</button><input ref={bcdFile} aria-label="上传启动配置" type="file" hidden onChange={e => upload(e.target.files[0], true)}/></>}
+    <span className="lbl">{im("recovery")}</span>
+    <span className="hint">{error || (!data ? im("loading") : available ? (winre ? im("recoveryBundled") : im("recoveryUsingUpload")) : data.failed ? im("recoveryMissing") : im("recoveryAuto"))}</span>
+    {data && !available && data.failed && <><button className="btn" disabled={busy} onClick={() => peFile.current.click()}>{im("uploadWinPE")}</button><input ref={peFile} aria-label={im("uploadWinPE")} type="file" accept=".zip" hidden onChange={e => upload(e.target.files[0], false)}/></>}
+    {missingBCD && <><button className="btn" disabled={busy} onClick={() => bcdFile.current.click()}>{im("uploadBcd")}</button><input ref={bcdFile} aria-label={im("uploadBcd")} type="file" hidden onChange={e => upload(e.target.files[0], true)}/></>}
   </div>;
 }

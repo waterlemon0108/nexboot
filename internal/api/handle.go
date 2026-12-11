@@ -5,7 +5,7 @@ package api
 //
 //	handle(svc.List)                          func(ctx) (Res, error)
 //	handleIn(svc.Create, status(201))         func(ctx, Req) (Res, error)
-//	handleID(svc.Get, notFound("…不存在"))     func(ctx, id) (Res, error)
+//	handleID(svc.Get, notFound("apiErr.missing.group", "…不存在"))     func(ctx, id) (Res, error)
 //	handleIDIn(svc.Update)                    func(ctx, id, Req) (Res, error)
 //	handleErrID(svc.Delete)                   func(ctx, id) error        → 204
 //	handleErrIDIn(svc.ChangePassword)         func(ctx, id, Req) error   → 204
@@ -24,8 +24,9 @@ import (
 
 // responder 承载每条路由的响应策略。
 type responder struct {
-	status   int
-	notFound string
+	status       int
+	notFound     string
+	notFoundCode string
 }
 
 type respondOpt func(*responder)
@@ -37,8 +38,11 @@ func status(code int) respondOpt {
 
 // notFound 覆盖未找到错误的提示。store 自带的文本（`groups "x": not found`）是给开发者看的，
 // 以前显示中文提示的路由靠它保留。
-func notFound(msg string) respondOpt {
-	return func(rp *responder) { rp.notFound = msg }
+func notFound(code, msg string) respondOpt {
+	return func(rp *responder) {
+		rp.notFound = msg
+		rp.notFoundCode = code
+	}
 }
 
 func newResponder(defaultStatus int, opts []respondOpt) responder {
@@ -52,7 +56,11 @@ func newResponder(defaultStatus int, opts []respondOpt) responder {
 // funnel 是所有适配器共用的唯一错误出口：先应用 notFound 覆盖，再 writeError。返回是否已写响应。
 func funnel(w http.ResponseWriter, rp responder, err error) bool {
 	if err != nil && rp.notFound != "" && errs.IsNotFound(err) {
-		http.Error(w, rp.notFound, http.StatusNotFound)
+		if rp.notFoundCode == "" {
+			http.Error(w, rp.notFound, http.StatusNotFound)
+			return true
+		}
+		writeError(w, errs.Tag(errs.NotFound(rp.notFound), rp.notFoundCode, nil))
 		return true
 	}
 	return writeError(w, err)
@@ -82,7 +90,7 @@ func finishEmpty(w http.ResponseWriter, rp responder, err error) {
 func decodeBody[Req any](w http.ResponseWriter, r *http.Request) (Req, bool) {
 	var req Req
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
-		http.Error(w, "请求格式错误", http.StatusBadRequest)
+		writeError(w, errs.Tag(errs.Invalid("请求格式错误"), "common.badRequest", nil))
 		return req, false
 	}
 	return req, true

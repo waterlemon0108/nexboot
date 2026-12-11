@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -82,6 +83,9 @@ func TestCatalogueOperationOnABusyImageIsRefusedAtSubmit(t *testing.T) {
 	ctx := context.Background()
 	st := seedReductionStore(t)
 	slow := &blockingCreate{fakeReductionStorage: &fakeReductionStorage{}, entered: make(chan struct{}), release: make(chan struct{})}
+	var once sync.Once
+	unblock := func() { once.Do(func() { close(slow.release) }) }
+	t.Cleanup(unblock)
 	creating := ReductionService{Store: st, Storage: slow, Async: true}
 	created, err := creating.Create(ctx, "cfg-1", CreateReductionRequest{Name: "v3"})
 	if err != nil {
@@ -94,7 +98,10 @@ func TestCatalogueOperationOnABusyImageIsRefusedAtSubmit(t *testing.T) {
 	if !errors.Is(err, errs.ErrConflict) || !strings.Contains(err.Error(), "win") || !strings.Contains(err.Error(), "创建还原点") {
 		t.Fatalf("镜像忙时删除应被拒绝并点名镜像和正在进行的操作，得到 %v", err)
 	}
-	close(slow.release)
+	if code, args := errs.Code(err); code != "apiErr.f30908e694" || args["a1_code"] != "errPhrase.task.create_reduction" {
+		t.Fatalf("busy image refusal must carry translatable task phrase: code=%q args=%#v", code, args)
+	}
+	unblock()
 	waitTaskDone(t, st, created.TaskID)
 
 	if _, err := other.Delete(ctx, "red-2"); err != nil {

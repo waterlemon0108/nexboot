@@ -42,7 +42,11 @@ type InstallSession struct {
 	MediaDir           string
 	TaskID             string
 	Error              string
+	ErrorCode          string
+	ErrorArgs          map[string]string
 	Message            string
+	MessageCode        string
+	MessageArgs        map[string]string
 	Progress           int
 	CandidateImage     Image
 	CandidateConfig    Config

@@ -19,9 +19,9 @@ import (
 )
 
 var (
-	ErrDriverPackInvalid     = errs.Invalid("驱动包必须是包含至少一个 .inf 的 zip")
-	ErrDriverStatusInvalid   = errs.Invalid("驱动包状态无效")
-	ErrDriverCategoryInvalid = errs.Invalid("驱动包类别无效")
+	ErrDriverPackInvalid     = errs.Tag(errs.Invalid("驱动包必须是包含至少一个 .inf 的 zip"), "apiErr.bc20d6f718", nil)
+	ErrDriverStatusInvalid   = errs.Tag(errs.Invalid("驱动包状态无效"), "apiErr.beb7d84198", nil)
+	ErrDriverCategoryInvalid = errs.Tag(errs.Invalid("驱动包类别无效"), "apiErr.2a720619ae", nil)
 )
 
 // staleDriverAge 之前的驱动包在列表中标为有风险。

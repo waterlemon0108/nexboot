@@ -37,6 +37,17 @@ func TestTakeoverAlarmSaysWhatWasLeftBehind(t *testing.T) {
 	if strings.Contains(msg, "rep-") {
 		t.Fatalf("告警里不该出现内部的标记名: %s", msg)
 	}
+	if conds[0].MessageCode != "alarm.takeover.peer_lag_cause" {
+		t.Fatalf("code=%s", conds[0].MessageCode)
+	}
+	args := conds[0].MessageArgs
+	if args["behind_code"] != "errPhrase.minutes" || args["value_code"] != "alarm.value.behindAbout" {
+		t.Fatalf("args must carry behind_code and value_code: %#v", args)
+	}
+	want := args["when"] + " 发生过一次故障切换：接任时本机的目录比原主机 " + args["peer"] + "少约 " + args["behind"] + "的改动（本机到 " + args["mine"] + "，它到 " + args["theirs"] + "），这段改动没有带过来。原主机 " + args["peer"] + "恢复后会跟随本机，它手里多出的内容会被挪到一边保留并另行告警，届时请确认要不要找回（未能追平的原因：" + args["cause"] + "）"
+	if msg != want {
+		t.Fatalf("\nmsg  %s\nwant %s", msg, want)
+	}
 }
 
 // 接任时目录不完整：列出缺了什么，并告诉运维两种可能各该怎么办。
@@ -50,6 +61,9 @@ func TestTakeoverAlarmListsWhatIsMissing(t *testing.T) {
 		!strings.Contains(conds[0].Message, "镜像管理") || strings.Contains(conds[0].Message, "系统设置") ||
 		!strings.Contains(conds[0].Message, "备份") {
 		t.Fatalf("conds=%+v", conds)
+	}
+	if conds[0].MessageCode != "alarm.takeover.missing" || conds[0].MessageArgs["value_code"] != "alarm.value.incompleteCatalogue" {
+		t.Fatalf("code=%s args=%#v", conds[0].MessageCode, conds[0].MessageArgs)
 	}
 }
 

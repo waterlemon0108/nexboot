@@ -62,18 +62,19 @@ type TerminalBrief struct {
 
 // ReductionBrief 给详情页提供真实目录名称；保留原 Adaptations 供已有调用方使用。
 type ReductionBrief struct {
-	ID            string                       `json:"id"`
-	ImageID       string                       `json:"image_id"`
-	ImageName     string                       `json:"image_name"`
-	ConfigID      string                       `json:"config_id"`
-	ConfigName    string                       `json:"config_name"`
-	ReductionID   string                       `json:"reduction_id"`
-	ReductionName string                       `json:"reduction_name"`
-	Source        domain.ModelAdaptationSource `json:"source"`
-	TaskID        string                       `json:"task_id"`
-	Current       bool                         `json:"current"`
-	CreatedAt     time.Time                    `json:"created_at"`
-	Unavailable   string                       `json:"unavailable,omitempty"`
+	ID              string                       `json:"id"`
+	ImageID         string                       `json:"image_id"`
+	ImageName       string                       `json:"image_name"`
+	ConfigID        string                       `json:"config_id"`
+	ConfigName      string                       `json:"config_name"`
+	ReductionID     string                       `json:"reduction_id"`
+	ReductionName   string                       `json:"reduction_name"`
+	Source          domain.ModelAdaptationSource `json:"source"`
+	TaskID          string                       `json:"task_id"`
+	Current         bool                         `json:"current"`
+	CreatedAt       time.Time                    `json:"created_at"`
+	Unavailable     string                       `json:"unavailable,omitempty"`
+	UnavailableCode string                       `json:"unavailable_code,omitempty"`
 }
 
 // View 是机型页的一行。
@@ -167,6 +168,7 @@ func (s Service) Get(ctx context.Context, id string) (View, error) {
 		red, redOK := w.reductions[a.ReductionID]
 		if !redOK {
 			r.Unavailable = "还原点已不存在"
+			r.UnavailableCode = "models.unavailable.point"
 		} else {
 			r.ReductionName = red.DisplayName
 			if r.ReductionName == "" {
@@ -176,11 +178,13 @@ func (s Service) Get(ctx context.Context, id string) (View, error) {
 			cfg, cfgOK := w.configs[red.ConfigID]
 			if !cfgOK {
 				r.Unavailable = "配置已不存在"
+				r.UnavailableCode = "models.unavailable.config"
 			} else {
 				r.ConfigName, r.ImageID = cfg.Name, cfg.ImageID
 				img, imgOK := w.images[cfg.ImageID]
 				if !imgOK {
 					r.Unavailable = "镜像已不存在"
+					r.UnavailableCode = "models.unavailable.image"
 				} else {
 					r.ImageName = img.Name
 					r.Current = cfg.DefaultReductionID != nil && *cfg.DefaultReductionID == red.ID

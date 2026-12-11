@@ -8,20 +8,23 @@ import (
 	"sync"
 	"time"
 
+	"github.com/tianwei/diskless/internal/control/errs"
 	"github.com/tianwei/diskless/internal/control/place"
 	"github.com/tianwei/diskless/internal/store"
 )
 
 // ClusterServiceView 是服务矩阵中一个节点的一列。
 type ClusterServiceView struct {
-	NodeID    string        `json:"node_id"`
-	IP        string        `json:"ip"`
-	Role      string        `json:"role"`
-	IsSelf    bool          `json:"is_self"`
-	Online    bool          `json:"online"`
-	Reachable bool          `json:"reachable"`
-	Error     string        `json:"error,omitempty"`
-	Services  []ServiceItem `json:"services"`
+	NodeID    string            `json:"node_id"`
+	IP        string            `json:"ip"`
+	Role      string            `json:"role"`
+	IsSelf    bool              `json:"is_self"`
+	Online    bool              `json:"online"`
+	Reachable bool              `json:"reachable"`
+	Error     string            `json:"error,omitempty"`
+	ErrorCode string            `json:"error_code,omitempty"`
+	ErrorArgs map[string]string `json:"error_args,omitempty"`
+	Services  []ServiceItem     `json:"services"`
 	// Host 是该机器自报的主机名、OS、运行时长和版本；节点未应答时为 nil。
 	Host *HostFacts `json:"host,omitempty"`
 }
@@ -86,6 +89,7 @@ func (c ClusterServices) List(ctx context.Context) (ClusterServicesResult, error
 				view.Services, view.Reachable, view.Host = res.Items, true, res.Host
 			} else {
 				view.Error = err.Error()
+				view.ErrorCode, view.ErrorArgs = errs.Code(err)
 			}
 			out[i] = view
 			continue
@@ -95,6 +99,7 @@ func (c ClusterServices) List(ctx context.Context) (ClusterServicesResult, error
 		if srv.APIURL == "" || !view.Online {
 			if !view.Online {
 				out[i].Error = "节点失联"
+				out[i].ErrorCode = "cluster.nodeOffline"
 			}
 			continue
 		}
@@ -106,6 +111,7 @@ func (c ClusterServices) List(ctx context.Context) (ClusterServicesResult, error
 			res, err := fetch(nctx, apiURL)
 			if err != nil {
 				out[idx].Error = err.Error()
+				out[idx].ErrorCode, out[idx].ErrorArgs = errs.Code(err)
 				return
 			}
 			out[idx].Services, out[idx].Reachable, out[idx].Host = res.Items, true, res.Host
@@ -149,4 +155,6 @@ func fetchNodeServices(ctx context.Context, apiURL, token string) (ServiceListRe
 
 type nodeError struct{ status string }
 
-func (e *nodeError) Error() string { return "节点无响应: " + e.status }
+func (e *nodeError) Error() string                { return "节点无响应: " + e.status }
+func (e *nodeError) ErrorCode() string            { return "cluster.nodeNoResponse" }
+func (e *nodeError) ErrorArgs() map[string]string { return map[string]string{"status": e.status} }

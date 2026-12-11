@@ -6,6 +6,7 @@ import (
 	"path"
 	"strings"
 
+	"github.com/tianwei/diskless/internal/control/errs"
 	"github.com/tianwei/diskless/internal/storage"
 )
 
@@ -96,8 +97,7 @@ func (c *Client) EnsureLayout(ctx context.Context) error {
 		}
 	}
 	if len(loose) > 0 {
-		return fmt.Errorf("存储池 %s 使用旧版数据集布局。请先停止 ndiskless 服务,再执行: ndiskless migrate-layout (待迁移: %s)",
-			c.pool, strings.Join(loose, ", "))
+		return errs.Tag(fmt.Errorf("存储池 %s 使用旧版数据集布局。请先停止 ndiskless 服务,再执行: ndiskless migrate-layout (待迁移: %s)", c.pool, strings.Join(loose, ", ")), "apiErr.050eb1f013", map[string]string{"a0": fmt.Sprintf("%s", c.pool), "a1": fmt.Sprintf("%s", strings.Join(loose, ", "))})
 	}
 	if err := c.ensureContainers(ctx, tops); err != nil {
 		return err

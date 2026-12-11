@@ -310,7 +310,7 @@ func (s Service) Update(ctx context.Context, req Request) (View, error) {
 			}
 		}
 		if !found {
-			return View{}, errs.Invalid("本机没有叫 " + name + " 的网卡")
+			return View{}, errs.Tag(errs.Invalid("本机没有叫 "+name+" 的网卡"), "apiErr.3fba60d22f", map[string]string{"a0": fmt.Sprintf("%s", name)})
 		}
 	}
 	before := s.clientFrom(settings, ifaces)
@@ -337,11 +337,10 @@ func (s Service) Update(ctx context.Context, req Request) (View, error) {
 		}
 	}
 	if len(relayed) > 0 {
-		return View{}, errs.Invalid(fmt.Sprintf("还有 %d 个跨网段分组：%s。先把它们改到服务器网段，再关闭跨网段分组", len(relayed), strings.Join(relayed, "、")))
+		return View{}, errs.Tag(errs.Invalid(fmt.Sprintf("还有 %d 个跨网段分组：%s。先把它们改到服务器网段，再关闭跨网段分组", len(relayed), strings.Join(relayed, "、"))), "apiErr.11961cdd1a", map[string]string{"a0": fmt.Sprintf("%d", len(relayed)), "a1": fmt.Sprintf("%s", strings.Join(relayed, "、"))})
 	}
 	if len(stranded) > 0 {
-		return View{}, errs.Invalid(fmt.Sprintf("请先把分组改到网卡 %s 的网段（%s），或打开跨网段分组，再换网卡：%s",
-			after.Iface, strings.Join(subnets(after.Prefixes), "、"), strings.Join(stranded, "、")))
+		return View{}, errs.Tag(errs.Invalid(fmt.Sprintf("请先把分组改到网卡 %s 的网段（%s），或打开跨网段分组，再换网卡：%s", after.Iface, strings.Join(subnets(after.Prefixes), "、"), strings.Join(stranded, "、"))), "apiErr.7afe7a89b6", map[string]string{"a0": fmt.Sprintf("%s", after.Iface), "a1": fmt.Sprintf("%s", strings.Join(subnets(after.Prefixes), "、")), "a2": fmt.Sprintf("%s", strings.Join(stranded, "、"))})
 	}
 	if err := s.Store.SystemSettings().Upsert(ctx, settings); err != nil {
 		return View{}, err
@@ -385,7 +384,7 @@ var pingTime = regexp.MustCompile(`time[=<]([0-9.]+) ?ms`)
 func (s Service) Probe(ctx context.Context, req ProbeRequest) (ProbeResult, error) {
 	addr, err := netip.ParseAddr(strings.TrimSpace(req.IP))
 	if err != nil || !addr.Is4() {
-		return ProbeResult{}, errs.Invalid("要检测的地址不是有效的 IPv4 地址")
+		return ProbeResult{}, errs.Tag(errs.Invalid("要检测的地址不是有效的 IPv4 地址"), "apiErr.6614a30c30", nil)
 	}
 	runner := s.Runner
 	if runner == nil {

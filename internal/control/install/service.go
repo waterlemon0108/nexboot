@@ -19,12 +19,13 @@ import (
 	"github.com/tianwei/diskless/internal/control/tasks"
 	"github.com/tianwei/diskless/internal/domain"
 	"github.com/tianwei/diskless/internal/storage"
+	"github.com/tianwei/diskless/internal/storage/zfs"
 	"github.com/tianwei/diskless/internal/store"
 )
 
 func (s *Service) Inspect(ctx context.Context, r InspectRequest) (Metadata, error) {
 	if s.InspectSource == nil {
-		return Metadata{}, errs.Invalid("安装文件识别服务尚未配置")
+		return Metadata{}, sayInvalid("安装文件识别服务尚未配置", "installErr.inspectUnavailable", nil)
 	}
 	return s.InspectSource(ctx, r.Path)
 }
@@ -71,18 +72,18 @@ func (s *Service) Start(ctx context.Context, r StartRequest) (StartResult, error
 }
 func (s *Service) start(ctx context.Context, r StartRequest) (StartResult, error) {
 	if s.Host == nil || s.Storage == nil || s.Prepare == nil || s.Render == nil {
-		return StartResult{}, errs.Invalid("当前节点尚未配置 ISO 安装能力")
+		return StartResult{}, sayInvalid("当前节点尚未配置 ISO 安装能力", "installErr.notConfigured", nil)
 	}
 	r.MAC = storage.NormalizeMAC(r.MAC)
 	r.Name = strings.TrimSpace(r.Name)
 	if !regexp.MustCompile(`^[0-9A-F]{12}$`).MatchString(r.MAC) {
-		return StartResult{}, errs.Invalid("请填写正确的客户机 MAC 地址")
+		return StartResult{}, sayInvalid("请填写正确的客户机 MAC 地址", "installErr.badMac", nil)
 	}
 	if r.Name == "" || len(r.Name) > 120 {
-		return StartResult{}, errs.Invalid("请填写 1 至 120 字节的镜像名称")
+		return StartResult{}, sayInvalid("请填写 1 至 120 字节的镜像名称", "installErr.badName", nil)
 	}
 	if _, err := s.Store.Images().GetByName(ctx, r.Name); err == nil {
-		return StartResult{}, errs.Conflict("已有同名镜像「" + r.Name + "」，请换一个名称")
+		return StartResult{}, sayConflict("已有同名镜像「"+r.Name+"」，请换一个名称", "installErr.duplicateName", map[string]string{"name": r.Name})
 	} else if !errs.IsNotFound(err) {
 		return StartResult{}, err
 	}
@@ -93,12 +94,16 @@ func (s *Service) start(ctx context.Context, r StartRequest) (StartResult, error
 	for _, v := range existing {
 		if v.Active() && (v.MAC == r.MAC || v.Name == r.Name) {
 			state := "进行中"
-			retained := ""
+			code := "installErr.existingRunning"
 			if v.Phase == "failed" {
 				state = "失败"
-				retained = "本次安装资源仍保留。"
+				code = "installErr.existingFailed"
 			}
-			return StartResult{}, errs.Conflict(fmt.Sprintf("请先处理已有安装：镜像「%s」、客户机「%s」的 ISO 安装%s，在「镜像」页它的安装卡片上重试或放弃。%s", v.Name, v.MAC, state, retained))
+			msg := fmt.Sprintf("请先处理已有安装：镜像「%s」、客户机「%s」的 ISO 安装%s，在「镜像」页它的安装卡片上重试或放弃。", v.Name, v.MAC, state)
+			if v.Phase == "failed" {
+				msg += "本次安装资源仍保留。"
+			}
+			return StartResult{}, sayConflict(msg, code, map[string]string{"name": v.Name, "mac": v.MAC})
 		}
 	}
 	if err := s.validateNetwork(ctx, r); err != nil {
@@ -109,7 +114,7 @@ func (s *Service) start(ctx context.Context, r StartRequest) (StartResult, error
 		return StartResult{}, err
 	}
 	if r.SizeGiB < 32 || r.SizeGiB > 2048 {
-		return StartResult{}, errs.Invalid("系统安装盘容量须为 32 至 2048 GiB")
+		return StartResult{}, sayInvalid("系统安装盘容量须为 32 至 2048 GiB", "installErr.badSize", nil)
 	}
 	size := r.SizeGiB << 30
 	if err := checkInitialAccount(r.Username, r.Password); err != nil {
@@ -117,10 +122,10 @@ func (s *Service) start(ctx context.Context, r StartRequest) (StartResult, error
 	}
 	if t, err := s.Store.Terminals().GetByMAC(ctx, r.MAC); err == nil {
 		if t.State == domain.TerminalStateOnline || t.IsSuper {
-			return StartResult{}, errs.Conflict("请先关闭客户机并退出超管，再开始安装：" + r.MAC)
+			return StartResult{}, sayConflict("请先关闭客户机并退出超管，再开始安装："+r.MAC, "installErr.closeSuper", map[string]string{"mac": r.MAC})
 		}
 		if _, err := s.Store.PESessions().ActiveByTerminal(ctx, t.ID); err == nil {
-			return StartResult{}, errs.Conflict("请先完成客户机正在进行的维护任务：" + r.MAC)
+			return StartResult{}, sayConflict("请先完成客户机正在进行的维护任务："+r.MAC, "installErr.finishMaintenance", map[string]string{"mac": r.MAC})
 		} else if !errs.IsNotFound(err) {
 			return StartResult{}, err
 		}
@@ -133,7 +138,7 @@ func (s *Service) start(ctx context.Context, r StartRequest) (StartResult, error
 	}
 	for _, mac := range active {
 		if storage.NormalizeMAC(mac) == r.MAC {
-			return StartResult{}, errs.Conflict("请先关闭仍在使用磁盘的客户机：" + r.MAC)
+			return StartResult{}, sayConflict("请先关闭仍在使用磁盘的客户机："+r.MAC, "installErr.closeDisk", map[string]string{"mac": r.MAC})
 		}
 	}
 	meta, err := s.Inspect(ctx, InspectRequest{Path: r.SourcePath})
@@ -142,18 +147,20 @@ func (s *Service) start(ctx context.Context, r StartRequest) (StartResult, error
 	}
 	// 重新开始安装只带原会话的校验值，复制 ISO 时核对（pinISO）。
 	if r.SourceSHA256 == "" && r.SourceFingerprint == "" {
-		return StartResult{}, errs.Conflict("请先选择并识别 ISO")
+		return StartResult{}, sayConflict("请先选择并识别 ISO", "installErr.pickIso", nil)
 	}
 	if r.SourceFingerprint != "" && r.SourceFingerprint != meta.Fingerprint {
-		return StartResult{}, errs.Conflict("安装文件已变化，请重新选择并识别 ISO")
+		return StartResult{}, sayConflict("安装文件已变化，请重新选择并识别 ISO", "installErr.isoChanged", nil)
 	}
 	capacity, used := s.poolUsage(ctx, pool)
 	if need := expectedInstallWrites(meta.SizeBytes, size); capacity > 0 && capacity-used < need {
-		return StartResult{}, errs.Invalid(fmt.Sprintf("存储池「%s」剩余 %.1f GiB，这次安装预计需要约 %.1f GiB（安装资源加系统盘实际写入）：请清理存储池空间后再试",
-			pool.Name, float64(capacity-used)/(1<<30), float64(need)/(1<<30)))
+		free := fmt.Sprintf("%.1f", float64(capacity-used)/(1<<30))
+		needText := fmt.Sprintf("%.1f", float64(need)/(1<<30))
+		msg := fmt.Sprintf("存储池「%s」剩余 %s GiB，这次安装预计需要约 %s GiB（安装资源加系统盘实际写入）：请清理存储池空间后再试", pool.Name, free, needText)
+		return StartResult{}, sayInvalid(msg, "installErr.poolSpace", map[string]string{"pool": pool.Name, "free": free, "need": needText})
 	}
 	if meta.Architecture != "amd64" {
-		return StartResult{}, errs.Invalid("首期仅支持 x64 安装文件")
+		return StartResult{}, sayInvalid("首期仅支持 x64 安装文件", "installErr.amd64Only", nil)
 	}
 	language := ""
 	if meta.OSType == domain.OSTypeWindows {
@@ -164,10 +171,10 @@ func (s *Service) start(ctx context.Context, r StartRequest) (StartResult, error
 			}
 		}
 		if !edition {
-			return StartResult{}, errs.Invalid("请选择安装文件中实际存在的 Windows 版本")
+			return StartResult{}, sayInvalid("请选择安装文件中实际存在的 Windows 版本", "installErr.badEdition", nil)
 		}
 		if r.SizeGiB < 64 {
-			return StartResult{}, errs.Invalid("Windows 安装盘至少需要 64 GiB")
+			return StartResult{}, sayInvalid("Windows 安装盘至少需要 64 GiB", "installErr.windowsSize", nil)
 		}
 	}
 	token, err := randomID()
@@ -176,7 +183,7 @@ func (s *Service) start(ctx context.Context, r StartRequest) (StartResult, error
 	}
 	id := "install-" + token[:16]
 	now := s.now()
-	sess := domain.InstallSession{ID: id, MAC: r.MAC, IP: r.IP, Netmask: r.Netmask, Gateway: r.Gateway, DNS1: r.DNS1, Username: r.Username, Password: r.Password, Token: token, Attempt: 1, OSType: meta.OSType, EditionIndex: r.EditionIndex, Language: language, SizeBytes: size, ImageID: "iso_" + token[:16], Name: r.Name, PoolID: pool.ID, ServerID: pool.ServerID, SourcePath: storedSourcePath(ctx, s.FilesDir, meta.Path), SourceSHA256: r.SourceSHA256, Distribution: meta.Distribution, Version: meta.Version, Architecture: meta.Architecture, Phase: "preparing", Message: "正在准备安装资源，请稍后启动客户机", CreatedAt: now, UpdatedAt: now}
+	sess := domain.InstallSession{ID: id, MAC: r.MAC, IP: r.IP, Netmask: r.Netmask, Gateway: r.Gateway, DNS1: r.DNS1, Username: r.Username, Password: r.Password, Token: token, Attempt: 1, OSType: meta.OSType, EditionIndex: r.EditionIndex, Language: language, SizeBytes: size, ImageID: "iso_" + token[:16], Name: r.Name, PoolID: pool.ID, ServerID: pool.ServerID, SourcePath: storedSourcePath(ctx, s.FilesDir, meta.Path), SourceSHA256: r.SourceSHA256, Distribution: meta.Distribution, Version: meta.Version, Architecture: meta.Architecture, Phase: "preparing", Message: "正在准备安装资源，请稍后启动客户机", MessageCode: "taskMsg.install.preparing", CreatedAt: now, UpdatedAt: now}
 	var task domain.Task
 	if err := s.Store.Tx(ctx, func(tx store.Store) error {
 		var err error
@@ -184,7 +191,7 @@ func (s *Service) start(ctx context.Context, r StartRequest) (StartResult, error
 		if err != nil {
 			return err
 		}
-		task.Message = sess.Message
+		task.Message, task.MessageCode, task.MessageArgs = sess.Message, sess.MessageCode, sess.MessageArgs
 		if err := tx.Tasks().Update(ctx, task); err != nil {
 			return err
 		}
@@ -227,7 +234,7 @@ func (s *Service) localDataPool(ctx context.Context) (domain.Pool, error) {
 		name = named.DataPoolName()
 	}
 	if name == "" {
-		return domain.Pool{}, errs.Invalid("请先在「存储池管理」创建数据池，再开始安装")
+		return domain.Pool{}, sayInvalid("请先在「存储池管理」创建数据池，再开始安装", "installErr.noDataPool", nil)
 	}
 	pools, err := s.Store.Pools().List(ctx)
 	if err != nil {
@@ -238,7 +245,7 @@ func (s *Service) localDataPool(ctx context.Context) (domain.Pool, error) {
 			return p, nil
 		}
 	}
-	return domain.Pool{}, errs.Invalid("当前节点还没有数据池「" + name + "」：请先在「存储池管理」创建，再开始安装")
+	return domain.Pool{}, sayInvalid("当前节点还没有数据池「"+name+"」：请先在「存储池管理」创建，再开始安装", "installErr.missingDataPool", map[string]string{"name": name})
 }
 
 func (s *Service) prepare(ctx context.Context, id string) error {
@@ -264,34 +271,34 @@ func (s *Service) prepare(ctx context.Context, id string) error {
 		sess.SourceSHA256 = files.SHA256
 	}
 	if err != nil {
-		return s.abort(ctx, sess, "准备安装环境失败："+err.Error())
+		return s.abortCoded(ctx, sess, "准备安装环境失败："+err.Error(), "taskErr.install.prepareEnv", errs.ErrArgs("detail", err))
 	}
 	disk := storage.InstallationDiskReq{ID: sess.ID, MAC: sess.MAC, SizeBytes: sess.SizeBytes}
 	if sess.OSType == domain.OSTypeLinux {
 		// Ubuntu 安装程序从只读挂上的 ISO 按需读取，不再整张下进客户机内存。
 		if disk.MediaPath = files.Files["media.iso"]; disk.MediaPath == "" {
-			return s.abort(ctx, sess, "准备安装盘失败：安装资源里没有 ISO，请放弃后重新开始安装")
+			return s.abortCoded(ctx, sess, "准备安装盘失败：安装资源里没有 ISO，请放弃后重新开始安装", "taskErr.install.missingIso", nil)
 		}
 	}
 	info, err := s.Host.PrepareInstallation(ctx, disk)
 	if err != nil {
-		return s.abort(ctx, sess, "准备安装盘失败："+err.Error())
+		return s.abortCoded(ctx, sess, "准备安装盘失败："+err.Error(), "taskErr.install.prepareDisk", errs.ErrArgs("detail", err))
 	}
 	sess.Target, sess.Portal, sess.LUN = info.Target, s.portal(info.Server), info.System.LUN
 	if sess.Target == "" {
 		sess.Target = info.System.Target
 	}
 	if sess.Target == "" || net.ParseIP(sess.Portal) == nil {
-		return s.abort(ctx, sess, "安装盘地址无效，请检查存储节点客户机网络")
+		return s.abortCoded(ctx, sess, "安装盘地址无效，请检查存储节点客户机网络", "taskErr.install.badPortal", nil)
 	}
 	sess.Phase = "waiting"
-	sess.Message = "安装资源已准备好，请通过网络启动客户机「" + sess.MAC + "」"
+	setInstallMessage(&sess, "taskMsg.install.ready", "安装资源已准备好，请通过网络启动客户机「"+sess.MAC+"」", map[string]string{"mac": sess.MAC})
 	if err := s.update(ctx, sess); err != nil {
 		return err
 	}
 	if s.SyncDHCP != nil {
 		if err := s.SyncDHCP(ctx); err != nil {
-			return s.abort(ctx, sess, "更新安装客户机 DHCP 配置失败："+err.Error())
+			return s.abortCoded(ctx, sess, "更新安装客户机 DHCP 配置失败："+err.Error(), "taskErr.install.dhcp", errs.ErrArgs("detail", err))
 		}
 	}
 	return nil
@@ -300,33 +307,33 @@ func (s *Service) prepare(ctx context.Context, id string) error {
 func (s *Service) validateNetwork(ctx context.Context, r StartRequest) error {
 	ip, err := netip.ParseAddr(r.IP)
 	if err != nil || !ip.Is4() || ip.IsUnspecified() || ip.IsMulticast() {
-		return errs.Invalid("请填写客户机安装时使用的有效 IPv4 地址")
+		return sayInvalid("请填写客户机安装时使用的有效 IPv4 地址", "installErr.badClientIP", nil)
 	}
 	mask := net.ParseIP(r.Netmask).To4()
 	if mask == nil {
-		return errs.Invalid("请填写有效子网掩码")
+		return sayInvalid("请填写有效子网掩码", "installErr.badNetmask", nil)
 	}
 	ones, bits := net.IPMask(mask).Size()
 	if bits != 32 || ones < 1 || ones > 30 {
-		return errs.Invalid("请填写连续的 IPv4 子网掩码")
+		return sayInvalid("请填写连续的 IPv4 子网掩码", "installErr.badMaskBits", nil)
 	}
 	prefix := netip.PrefixFrom(ip, ones).Masked()
 	v4 := ip.As4()
 	numeric := uint32(v4[0])<<24 | uint32(v4[1])<<16 | uint32(v4[2])<<8 | uint32(v4[3])
 	hostMask := uint32((uint64(1) << uint(32-ones)) - 1)
 	if ip == prefix.Addr() || numeric&hostMask == hostMask {
-		return errs.Invalid("客户机地址不能是网络地址或广播地址")
+		return sayInvalid("客户机地址不能是网络地址或广播地址", "installErr.networkAddress", nil)
 	}
 	for _, a := range []string{r.Gateway, r.DNS1} {
 		if a != "" {
 			v, e := netip.ParseAddr(a)
 			if e != nil || !v.Is4() {
-				return errs.Invalid("网关和 DNS 必须是有效 IPv4 地址")
+				return sayInvalid("网关和 DNS 必须是有效 IPv4 地址", "installErr.badGateway", nil)
 			}
 		}
 	}
 	if r.Gateway != "" && !prefix.Contains(netip.MustParseAddr(r.Gateway)) {
-		return errs.Invalid("安装网关必须与客户机处于同一网段")
+		return sayInvalid("安装网关必须与客户机处于同一网段", "installErr.gatewaySubnet", nil)
 	}
 	if s.Network != nil {
 		n, e := s.Network(ctx)
@@ -334,7 +341,7 @@ func (s *Service) validateNetwork(ctx context.Context, r StartRequest) error {
 			return e
 		}
 		if !n.Known || !n.Contains(ip) || n.IsServerAddr(ip) {
-			return errs.Invalid("请选择客户机启动网络内未被服务器占用的地址")
+			return sayInvalid("请选择客户机启动网络内未被服务器占用的地址", "installErr.badAddress", nil)
 		}
 	}
 	ts, err := s.Store.Terminals().List(ctx)
@@ -343,7 +350,7 @@ func (s *Service) validateNetwork(ctx context.Context, r StartRequest) error {
 	}
 	for _, t := range ts {
 		if t.IP == r.IP && storage.NormalizeMAC(t.MAC) != r.MAC {
-			return errs.Conflict("该 IP 已分配给客户机「" + t.Name + "」")
+			return sayConflict("该 IP 已分配给客户机「"+t.Name+"」", "installErr.ipTaken", map[string]string{"name": t.Name})
 		}
 	}
 	sessions, err := s.Store.InstallSessions().List(ctx)
@@ -352,7 +359,7 @@ func (s *Service) validateNetwork(ctx context.Context, r StartRequest) error {
 	}
 	for _, v := range sessions {
 		if v.Active() && v.IP == r.IP {
-			return errs.Conflict("该 IP 已被其他安装任务使用")
+			return sayConflict("该 IP 已被其他安装任务使用", "installErr.ipUsed", nil)
 		}
 	}
 	return nil
@@ -369,23 +376,23 @@ func (s *Service) Report(ctx context.Context, token string, r Report) error {
 		return err
 	}
 	if r.Attempt != sess.Attempt {
-		return errs.Conflict("安装回报属于旧任务，请重新获取安装配置")
+		return sayConflict("安装回报属于旧任务，请重新获取安装配置", "installErr.staleReport", nil)
 	}
 	if sess.Phase == "ready" && r.Phase == "verified" && r.BootID == sess.BootID {
 		return nil
 	}
 	if !sess.Active() {
-		return errs.Conflict("安装任务已结束")
+		return sayConflict("安装任务已结束", "installErr.ended", nil)
 	}
 	now := s.now()
 	sess.LastReportAt = &now
 	switch r.Phase {
 	case "installing":
 		if sess.Phase != "waiting" && sess.Phase != "installing" {
-			return errs.Conflict("安装阶段已结束，请勿重新安装")
+			return sayConflict("安装阶段已结束，请勿重新安装", "installErr.phaseEnded", nil)
 		}
 		sess.Phase = "installing"
-		sess.Message = "正在安装系统"
+		setInstallMessage(&sess, "taskMsg.install.installing", "正在安装系统", nil)
 		if r.Progress >= 0 && r.Progress <= 100 {
 			sess.Progress = r.Progress * 70 / 100
 		}
@@ -394,24 +401,24 @@ func (s *Service) Report(ctx context.Context, token string, r Report) error {
 			return nil
 		}
 		if sess.Phase != "installing" {
-			return errs.Conflict("安装文件尚未完成，不能进入首次系统初始化")
+			return sayConflict("安装文件尚未完成，不能进入首次系统初始化", "installErr.filesNotReady", nil)
 		}
 		sess.Phase = "initializing"
 		sess.Progress = 72
-		sess.Message = "安装文件已准备好，正在首次启动系统"
+		setInstallMessage(&sess, "taskMsg.install.initializing", "安装文件已准备好，正在首次启动系统", nil)
 	case "installed":
 		if sess.Phase == "installed" || sess.Phase == "saving" || sess.Phase == "verifying" {
 			return nil
 		}
 		if sess.Phase != "initializing" {
-			return errs.Conflict("不能在当前阶段保存安装结果")
+			return sayConflict("不能在当前阶段保存安装结果", "installErr.cannotSave", nil)
 		}
 		sess.Phase = "installed"
 		sess.Progress = 75
-		sess.Message = "系统安装完成，等待客户机断开后保存镜像"
+		setInstallMessage(&sess, "taskMsg.install.installed", "系统安装完成，等待客户机断开后保存镜像", nil)
 	case "verified":
 		if sess.Phase != "verifying" || sess.BootID == "" || r.BootID != sess.BootID {
-			return errs.Conflict("请通过普通无盘克隆启动后再验证镜像")
+			return sayConflict("请通过普通无盘克隆启动后再验证镜像", "installErr.verifyViaClone", nil)
 		}
 		active, e := s.Storage.ActiveClientMACs(ctx)
 		if e != nil {
@@ -424,16 +431,16 @@ func (s *Service) Report(ctx context.Context, token string, r Report) error {
 			}
 		}
 		if !found {
-			return errs.Conflict("尚未检测到验证客户机的磁盘连接，请稍后重试")
+			return sayConflict("尚未检测到验证客户机的磁盘连接，请稍后重试", "installErr.diskNotSeen", nil)
 		}
 		sess.Phase = "ready"
-		sess.Message = "镜像已就绪，已验证普通无盘启动"
+		setInstallMessage(&sess, "taskMsg.install.readyImage", "镜像已就绪，已验证普通无盘启动", nil)
 		sess.Progress = 100
 		private := sess
 		sess.Password = ""
 		img, cfg, red := sess.CandidateImage, sess.CandidateConfig, sess.CandidateReduction
 		if img.ID == "" || cfg.ID == "" || red.ID == "" {
-			return errs.Conflict("待验证镜像尚未保存")
+			return sayConflict("待验证镜像尚未保存", "installErr.notSaved", nil)
 		}
 		img.State = domain.ImageStateNormal
 		img.Origin = domain.ImageOriginImported
@@ -477,15 +484,13 @@ func (s *Service) Report(ctx context.Context, token string, r Report) error {
 			return nil
 		}
 		if strings.TrimSpace(r.Message) == "" {
-			return errs.Invalid("失败回报需要说明具体原因")
+			return sayInvalid("失败回报需要说明具体原因", "installErr.needFailureReason", nil)
 		}
-		return s.fail(ctx, sess, r.Message)
+		return s.failCoded(ctx, sess, strings.TrimSpace(r.Message), reportCode(r.MessageCode), nil)
 	default:
-		return errs.Invalid("安装阶段无效")
+		return sayInvalid("安装阶段无效", "installErr.badPhase", nil)
 	}
-	if strings.TrimSpace(r.Message) != "" {
-		sess.Message = strings.TrimSpace(r.Message)
-	}
+	applyClientMessage(&sess, r)
 	return s.update(ctx, sess)
 }
 
@@ -504,7 +509,7 @@ func (s *Service) Finalize(ctx context.Context, id string) error {
 		return nil
 	}
 	if sess.Phase != "installed" && sess.Phase != "saving" {
-		return errs.Conflict("系统尚未安装完成，不能保存镜像")
+		return sayConflict("系统尚未安装完成，不能保存镜像", "installErr.notInstalled", nil)
 	}
 	active, err := s.Storage.ActiveClientMACs(ctx)
 	if err != nil {
@@ -514,7 +519,7 @@ func (s *Service) Finalize(ctx context.Context, id string) error {
 		if storage.NormalizeMAC(mac) == sess.MAC {
 			sess.DisconnectedAt = nil
 			_ = s.update(ctx, sess)
-			return errs.Conflict("请等待安装客户机关机，磁盘仍在使用中")
+			return sayConflict("请等待安装客户机关机，磁盘仍在使用中", "installErr.waitShutdown", nil)
 		}
 	}
 	grace := s.SaveGrace
@@ -526,15 +531,15 @@ func (s *Service) Finalize(ctx context.Context, id string) error {
 			now := s.now()
 			sess.DisconnectedAt = &now
 			_ = s.update(ctx, sess)
-			return errs.Conflict("正在确认安装盘已安全断开，请稍后保存")
+			return sayConflict("正在确认安装盘已安全断开，请稍后保存", "installErr.confirmDisconnect", nil)
 		}
 		if s.now().Sub(*sess.DisconnectedAt) < grace {
-			return errs.Conflict("正在确认安装盘已安全断开，请稍后保存")
+			return sayConflict("正在确认安装盘已安全断开，请稍后保存", "installErr.confirmDisconnect", nil)
 		}
 	}
 	if sess.Phase == "installed" {
 		sess.Phase = "saving"
-		sess.Message = "正在保存待验证镜像"
+		setInstallMessage(&sess, "taskMsg.install.saving", "正在保存待验证镜像", nil)
 		if err := s.update(ctx, sess); err != nil {
 			return err
 		}
@@ -550,19 +555,23 @@ func (s *Service) Finalize(ctx context.Context, id string) error {
 	defer storage.ChangeCatalogue()()
 	saved, err := s.Host.SaveInstallation(ctx, storage.InstallationSaveReq{ID: sess.ID, MAC: sess.MAC, ImageID: sess.ImageID, Name: sess.Name, OSType: sess.OSType, SizeBytes: sess.SizeBytes, MountScript: script})
 	if err != nil {
+		saveArgs := map[string]string{}
+		zfs.EmbedFailure(saveArgs, "detail", err)
 		sess.Error = "保存镜像失败，请重试保存：" + err.Error()
+		sess.ErrorCode = "installErr.saveFailed"
+		sess.ErrorArgs = saveArgs
 		_ = s.update(ctx, sess)
-		return err
+		return errs.Tag(fmt.Errorf("保存镜像失败，请重试保存：%w", err), "installErr.saveFailed", saveArgs)
 	}
 	if saved.MountScriptInjected {
 		saved.Image.MountScriptVersion = version
 	}
 	sess.CandidateImage, sess.CandidateConfig, sess.CandidateReduction = saved.Image, saved.Config, saved.Reduction
 	sess.Phase = "verifying"
-	sess.Error = ""
+	sess.Error, sess.ErrorCode, sess.ErrorArgs = "", "", nil
 	sess.Progress = 90
 	sess.BootID = ""
-	sess.Message = "镜像已保存，请再次通过网络启动客户机验证无盘启动"
+	setInstallMessage(&sess, "taskMsg.install.saved", "镜像已保存，请再次通过网络启动客户机验证无盘启动", nil)
 	return s.update(ctx, sess)
 }
 
@@ -661,7 +670,7 @@ func (s *Service) BootScript(ctx context.Context, mac string) (string, bool, err
 			return "", true, err
 		}
 		sess.BootStartedAt = s.now()
-		sess.Message = "已下发普通无盘启动，等待系统启动回报"
+		setInstallMessage(&sess, "taskMsg.install.booting", "已下发普通无盘启动，等待系统启动回报", nil)
 		if err := s.update(ctx, sess); err != nil {
 			return "", true, err
 		}
@@ -690,20 +699,20 @@ func (s *Service) Cancel(ctx context.Context, id string) (View, error) {
 		return View{}, err
 	}
 	if sess.Phase == "ready" {
-		return view(sess), errs.Conflict("镜像已就绪，请使用镜像管理删除")
+		return view(sess), sayConflict("镜像已就绪，请使用镜像管理删除", "installErr.readyDelete", nil)
 	}
 	if sess.Phase == "cancelled" {
 		return view(sess), nil
 	}
 	if sess.ImageID != "" {
 		if _, err := s.Store.Images().Get(ctx, sess.ImageID); err == nil {
-			return view(sess), errs.Conflict("镜像已发布，请使用镜像管理删除")
+			return view(sess), sayConflict("镜像已发布，请使用镜像管理删除", "installErr.published", nil)
 		} else if !errs.IsNotFound(err) {
 			return view(sess), err
 		}
 	}
 	sess.Phase = "cancelling"
-	sess.Message = "正在取消，等待客户机释放磁盘"
+	setInstallMessage(&sess, "taskMsg.install.cancelling", "正在取消，等待客户机释放磁盘", nil)
 	if err := s.update(ctx, sess); err != nil {
 		return view(sess), err
 	}
@@ -719,7 +728,7 @@ func (s *Service) Cancel(ctx context.Context, id string) (View, error) {
 	defer storage.ChangeCatalogue()()
 	if s.NodeID != "" && sess.ServerID != "" && sess.ServerID != s.NodeID {
 		if s.CleanupRemote == nil {
-			return view(sess), errs.Conflict("请恢复原安装节点后重试结束安装；安装资源仍保留")
+			return view(sess), sayConflict("请恢复原安装节点后重试结束安装；安装资源仍保留", "installErr.restoreNode", nil)
 		}
 		if err := s.CleanupRemote(ctx, cleanupRequest(sess, sess.ServerID)); err != nil {
 			return view(sess), err
@@ -730,7 +739,7 @@ func (s *Service) Cancel(ctx context.Context, id string) (View, error) {
 	}
 	task, err := s.Store.Tasks().Get(ctx, sess.TaskID)
 	if err == nil {
-		err = (tasks.Runner{Store: s.Store, Now: s.Now}).Fail(ctx, task, fmt.Errorf("安装任务已取消"))
+		err = (tasks.Runner{Store: s.Store, Now: s.Now}).Fail(ctx, task, tasks.Coded("taskErr.install.cancelled", "安装任务已取消", nil))
 	}
 	if err != nil {
 		return view(sess), err
@@ -738,7 +747,7 @@ func (s *Service) Cancel(ctx context.Context, id string) (View, error) {
 	private := sess
 	sess.Phase = "cancelled"
 	sess.Password = ""
-	sess.Message = "安装任务已取消"
+	setInstallMessage(&sess, "taskMsg.install.cancelled", "安装任务已取消", nil)
 	if err := s.update(ctx, sess); err != nil {
 		return view(sess), err
 	}
@@ -747,7 +756,10 @@ func (s *Service) Cancel(ctx context.Context, id string) (View, error) {
 		if err != nil {
 			// Keep credentials until every cleanup step can be retried successfully.
 			if resetErr := s.update(ctx, private); resetErr != nil {
-				return view(sess), fmt.Errorf("%v；恢复清理状态失败：%w", err, resetErr)
+				args := map[string]string{}
+				errs.EmbedArg(args, "a0", err)
+				errs.EmbedArg(args, "a1", resetErr)
+				return view(sess), errs.Tag(fmt.Errorf("%v；恢复清理状态失败：%w", err, resetErr), "apiErr.14aaf01038", args)
 			}
 			return view(private), err
 		}
@@ -795,6 +807,56 @@ func (s *Service) RunSweeper(ctx context.Context) {
 		}
 	}
 }
+func setInstallMessage(v *domain.InstallSession, code, message string, args map[string]string) {
+	v.Message = message
+	v.MessageCode = code
+	v.MessageArgs = args
+}
+
+// clientReportCodes 是安装脚本自己发出的固定句。客户机另写的句子没有键，原文显示。
+var clientReportCodes = map[string]struct{}{
+	"install.report.ubuntuFailed":      {},
+	"install.report.ubuntuPrepFailed":  {},
+	"install.report.ubuntuEarlyFailed": {},
+	"install.report.ubuntuInstalling":  {},
+	"install.report.ubuntuFirstBoot":   {},
+	"install.report.ubuntuVerified":    {},
+	"install.report.linuxFirstBoot":    {},
+	"install.report.linuxVerified":     {},
+	"install.report.ubuntuReady":       {},
+	"install.report.rhelFailed":        {},
+	"install.report.rhelPrepFailed":    {},
+	"install.report.rhelReady":         {},
+	"install.report.rhelInstalling":    {},
+	"install.report.rhelDisk":          {},
+	"install.report.windowsFirstBoot":  {},
+	"install.report.windowsVerified":   {},
+	"install.report.windowsInstalling": {},
+	"install.report.windowsAdapting":   {},
+	"install.report.windowsReady":      {},
+}
+
+func reportCode(code string) string {
+	if _, ok := clientReportCodes[code]; ok {
+		return code
+	}
+	return ""
+}
+
+func applyClientMessage(sess *domain.InstallSession, r Report) {
+	msg := strings.TrimSpace(r.Message)
+	if msg == "" {
+		return
+	}
+	if code := reportCode(r.MessageCode); code != "" {
+		setInstallMessage(sess, code, msg, nil)
+		return
+	}
+	sess.Message = msg
+	sess.MessageCode = ""
+	sess.MessageArgs = nil
+}
+
 func (s *Service) update(ctx context.Context, v domain.InstallSession) error {
 	v.Message = string(s.redact(v, []byte(v.Message)))
 	v.Error = string(s.redact(v, []byte(v.Error)))
@@ -807,22 +869,46 @@ func (s *Service) update(ctx context.Context, v domain.InstallSession) error {
 		if err != nil {
 			return err
 		}
-		task.Message, task.Progress = v.Message, v.Progress
+		task.Message, task.MessageCode, task.MessageArgs, task.Progress = v.Message, v.MessageCode, v.MessageArgs, v.Progress
 		return tx.Tasks().Update(ctx, task)
 	})
 }
 func (s *Service) fail(ctx context.Context, v domain.InstallSession, msg string) error {
+	return s.failCoded(ctx, v, msg, "", nil)
+}
+
+func (s *Service) redactArgs(sess domain.InstallSession, args map[string]string) map[string]string {
+	if len(args) == 0 {
+		return args
+	}
+	out := make(map[string]string, len(args))
+	for key, value := range args {
+		out[key] = string(s.redact(sess, []byte(value)))
+	}
+	return out
+}
+
+func (s *Service) failCoded(ctx context.Context, v domain.InstallSession, msg, code string, args map[string]string) error {
 	msg = string(s.redact(v, []byte(msg)))
+	args = s.redactArgs(v, args)
 	v.Phase = "failed"
 	v.Error = msg
 	v.Message = msg
+	v.MessageCode = code
+	v.MessageArgs = args
+	v.ErrorCode = code
+	v.ErrorArgs = args
 	v.UpdatedAt = s.now()
 	if err := s.Store.InstallSessions().Update(ctx, v); err != nil {
 		return err
 	}
 	task, err := s.Store.Tasks().Get(ctx, v.TaskID)
 	if err == nil {
-		err = (tasks.Runner{Store: s.Store, Now: s.Now}).Fail(ctx, task, fmt.Errorf("%s", msg))
+		cause := error(fmt.Errorf("%s", msg))
+		if code != "" {
+			cause = tasks.Coded(code, msg, args)
+		}
+		err = (tasks.Runner{Store: s.Store, Now: s.Now}).Fail(ctx, task, cause)
 	}
 	if s.SyncDHCP != nil {
 		_ = s.SyncDHCP(ctx)
@@ -841,10 +927,27 @@ func randomID() (string, error) {
 }
 
 func (s *Service) abort(ctx context.Context, v domain.InstallSession, msg string) error {
-	if err := s.fail(ctx, v, msg); err != nil {
+	return s.abortCoded(ctx, v, msg, "", nil)
+}
+
+func (s *Service) abortCoded(ctx context.Context, v domain.InstallSession, msg, code string, args map[string]string) error {
+	msg = string(s.redact(v, []byte(msg)))
+	args = s.redactArgs(v, args)
+	if err := s.failCoded(ctx, v, msg, code, args); err != nil {
 		return err
 	}
-	return fmt.Errorf("%s", msg)
+	if code == "" {
+		return fmt.Errorf("%s", msg)
+	}
+	return errs.Coded(fmt.Errorf("%s", msg), code, args)
+}
+
+func sayInvalid(msg, code string, args map[string]string) error {
+	return errs.Coded(errs.Invalid(msg), code, args)
+}
+
+func sayConflict(msg, code string, args map[string]string) error {
+	return errs.Coded(errs.Conflict(msg), code, args)
 }
 
 func (s *Service) ensureOwner(v domain.InstallSession) error {
@@ -854,7 +957,7 @@ func (s *Service) ensureOwner(v domain.InstallSession) error {
 		}
 	}
 	if s.NodeID != "" && v.ServerID != "" && v.ServerID != s.NodeID {
-		return errs.Conflict("安装任务位于其他存储节点，请恢复原执行节点后继续；为保护安装盘，当前节点不会重新创建或格式化磁盘")
+		return sayConflict("安装任务位于其他存储节点，请恢复原执行节点后继续；为保护安装盘，当前节点不会重新创建或格式化磁盘", "installErr.otherNode", nil)
 	}
 	return nil
 }
@@ -879,15 +982,16 @@ var initialAccountPattern = regexp.MustCompile(`^[a-z][a-z0-9_-]{0,19}$`)
 func checkInitialAccount(name, password string) error {
 	switch {
 	case reservedInitialAccount(name):
-		return errs.Invalid("初始账户不能用系统保留名「" + name + "」，请换一个，例如 nexboot")
+		return sayInvalid("初始账户不能用系统保留名「"+name+"」，请换一个，例如 nexboot", "installErr.reservedAccount", map[string]string{"name": name})
 	case !initialAccountPattern.MatchString(name):
-		return errs.Invalid("初始账户「" + name + "」不可用：须为 1 至 20 位，小写字母开头，只含小写字母、数字、下划线和连字符")
+		return sayInvalid("初始账户「"+name+"」不可用：须为 1 至 20 位，小写字母开头，只含小写字母、数字、下划线和连字符", "installErr.badAccount", map[string]string{"name": name})
 	case len(password) < 8:
-		return errs.Invalid(fmt.Sprintf("初始密码至少 8 位，现在 %d 位", utf8.RuneCountInString(password)))
+		n := fmt.Sprintf("%d", utf8.RuneCountInString(password))
+		return sayInvalid(fmt.Sprintf("初始密码至少 8 位，现在 %s 位", n), "installErr.shortPassword", map[string]string{"n": n})
 	case len(password) > 127:
-		return errs.Invalid("初始密码最多 127 位，请缩短后再试")
+		return sayInvalid("初始密码最多 127 位，请缩短后再试", "installErr.longPassword", nil)
 	case strings.ContainsAny(password, "\x00\r\n"):
-		return errs.Invalid("初始密码不能包含换行")
+		return sayInvalid("初始密码不能包含换行", "installErr.passwordNewline", nil)
 	}
 	return nil
 }
@@ -936,7 +1040,12 @@ func (s *Service) expire(ctx context.Context, id string) error {
 	if s.now().Sub(since) < timeout {
 		return nil
 	}
-	return s.fail(ctx, sess, "客户机「"+sess.MAC+"」"+label+"长时间没有回报；请检查客户机屏幕与网络，在任务详情查看日志。安装盘已保留，确认关机后取消任务并重新创建")
+	labelCode := "installing"
+	if sess.Phase == "initializing" {
+		labelCode = "initializing"
+	}
+	msg := "客户机「" + sess.MAC + "」" + label + "长时间没有回报；请检查客户机屏幕与网络，在任务详情查看日志。安装盘已保留，确认关机后取消任务并重新创建"
+	return s.failCoded(ctx, sess, msg, "taskErr.install.timeout."+labelCode, map[string]string{"mac": sess.MAC})
 }
 
 func (s *Service) RecordHardware(ctx context.Context, mac string, hints hwprofile.Hints) (bool, error) {
@@ -984,6 +1093,8 @@ func (s *Service) RecordBootFailure(ctx context.Context, mac, stage, code string
 		return true, err
 	}
 	sess.Error = "客户机网络启动失败，请检查客户机启动网络和磁盘连接：" + stage + " " + code
+	sess.ErrorCode = "installErr.clientBootFailed"
+	sess.ErrorArgs = map[string]string{"stage": stage, "code": code}
 	return true, s.update(ctx, sess)
 }
 

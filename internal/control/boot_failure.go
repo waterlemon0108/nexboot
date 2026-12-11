@@ -25,10 +25,12 @@ func (s BootService) RecordBootFailure(ctx context.Context, mac, stage, code, pl
 		return err
 	} else if ok {
 		sess.Error = "客户机网络启动失败，请检查客户机启动网络和磁盘连接：" + stage + " " + code
+		sess.ErrorCode = "installErr.clientBootFailed"
+		sess.ErrorArgs = map[string]string{"stage": stage, "code": code}
 		return s.Store.InstallSessions().Update(ctx, sess)
 	}
 	if stage != domain.BootStageSanhook && stage != domain.BootStageSanboot {
-		return errs.Invalid(fmt.Sprintf("未知的开机阶段 %q", stage))
+		return errs.Tag(errs.Invalid(fmt.Sprintf("未知的开机阶段 %q", stage)), "apiErr.7441233362", map[string]string{"a0": fmt.Sprintf("%q", stage)})
 	}
 	t, err := s.terminalByMAC(ctx, mac)
 	if err != nil {
