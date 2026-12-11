@@ -222,7 +222,7 @@ function BackupSection() {
           <div data-testid="backup-controls" className="row" style={{ gap: 10, alignItems: "center" }}>
             {/* 启用开关并进频率下拉：未保存时显示「已启用」会误导。
                 下拉默认 width:100%，必须给宽度，否则一个就占满整行。 */}
-            <Select value={form.enabled ? form.every : "off"} aria-label={st("scheduleLabel")} style={{ width: 104 }}
+            <Select value={form.enabled ? form.every : "off"} aria-label={st("scheduleLabel")} style={{ width: "auto", minWidth: 104 }}
               onChange={v => setForm(v === "off" ? { ...form, enabled: false }
                 : { ...form, enabled: true, every: v })}
               options={[
@@ -231,7 +231,7 @@ function BackupSection() {
                 { value: "weekly", label: st("schedule.weekly") },
               ]}/>
             {form.enabled && form.every === "weekly" && (
-              <Select value={String(form.weekday)} aria-label={st("weekdayLabel")} style={{ width: 92 }}
+              <Select value={String(form.weekday)} aria-label={st("weekdayLabel")} style={{ width: "auto", minWidth: 92 }}
                 onChange={v => setForm({ ...form, weekday: Number(v) })} options={[
                   { value: "1", label: st("weekday.mon") }, { value: "2", label: st("weekday.tue") }, { value: "3", label: st("weekday.wed") },
                   { value: "4", label: st("weekday.thu") }, { value: "5", label: st("weekday.fri") }, { value: "6", label: st("weekday.sat") },

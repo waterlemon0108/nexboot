@@ -1774,13 +1774,15 @@
       "dnsmasq": "DHCP / PXE 引导",
       "iscsi": "客户机磁盘",
       "zfs": "存储",
-      "ndiskless": "控制服务"
+      "ndiskless": "控制服务",
+      "keepalived": "高可用"
     },
     "svcLabel": {
       "dnsmasq": "DNSMASQ · DHCP/TFTP/PXE",
       "iscsi": "iSCSI Target · LIO",
       "zfs": "ZFS · 存储",
-      "ndiskless": "ndiskless · 控制/引导"
+      "ndiskless": "ndiskless · 控制/引导",
+      "keepalived": "keepalived · 高可用"
     }
   },
   "settings": {

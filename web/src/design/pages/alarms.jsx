@@ -92,7 +92,7 @@ function PageAlarms() {
         <div className="card-h">
           <SegFilter value={statusF} onChange={setStatusF} options={statusFilters}/>
           <div className="row" style={{ gap: 8 }}>
-            <Select value={sevF} onChange={setSevF} options={[{ value: "", label: t("alarmsPage.allSeverities") }, { value: "error", label: t("alarmsPage.sevError") }, { value: "warn", label: t("alarmsPage.sevWarn") }, { value: "info", label: t("alarmsPage.sevInfo") }]} style={{ width: 110 }}/>
+            <Select value={sevF} onChange={setSevF} options={[{ value: "", label: t("alarmsPage.allSeverities") }, { value: "error", label: t("alarmsPage.sevError") }, { value: "warn", label: t("alarmsPage.sevWarn") }, { value: "info", label: t("alarmsPage.sevInfo") }]} style={{ width: "auto", minWidth: 110 }}/>
             <button className="btn" disabled={!summary.active} onClick={ackAll}><Icons.Check size={12}/> {t("alarmsPage.ackAll")}</button>
             <button className="btn danger" disabled={!selected.length} onClick={delSelected}><Icons.Trash size={12}/> {t("alarmsPage.deleteSelected")}{selected.length ? t("alarmsPage.deleteCount", { n: selected.length }) : ""}</button>
             <button className="btn ghost icon" onClick={() => load()}><Icons.Refresh size={14}/></button>
