@@ -3,12 +3,14 @@ import i18n from 'i18next';
 import { initReactI18next } from 'react-i18next';
 import zhCN from './locales/zh-CN.json';
 import en from './locales/en.json';
+import ja from './locales/ja.json';
 import { BRAND } from './design/brand.jsx';
 
 export const LANGUAGE_KEY = 'nd_language';
 export const LANGUAGE_OPTIONS = [
   { id: 'zh-CN', label: '简体中文' },
   { id: 'en', label: 'English' },
+  { id: 'ja', label: '日本語' },
 ];
 const LANGUAGES = LANGUAGE_OPTIONS.map((l) => l.id);
 
@@ -37,6 +39,7 @@ const ready = i18n.use(initReactI18next).init({
   resources: {
     'zh-CN': { translation: zhCN },
     en: { translation: en },
+    ja: { translation: ja },
   },
   lng: readLanguage(),
   fallbackLng: 'zh-CN',

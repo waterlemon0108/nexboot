@@ -8,8 +8,8 @@
     <!-- Favicon is inline SVG (the brand mark) for the same air-gapped reason as below.
          No webfont CDN: this console runs on an air-gapped LAN, so a
          render-blocking fonts.googleapis.com stylesheet only ever stalls first
-         paint until DNS times out, and the fonts never arrive. Typography comes
-         from the platform stacks in styles.css instead. -->
+         paint until DNS times out, and the fonts never arrive. Japanese text uses
+         a bundled font, while the other locales use system fonts. -->
   </head>
   <body>
     <div id="root"></div>
