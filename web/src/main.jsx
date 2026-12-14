@@ -2,6 +2,7 @@
 import React from 'react';
 import { createRoot } from 'react-dom/client';
 import { useTranslation } from 'react-i18next';
+import '@fontsource-variable/noto-sans-jp';
 import './i18n.js';
 import './styles.css';
 

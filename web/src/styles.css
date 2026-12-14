@@ -45,6 +45,13 @@
   --z-toast:   9999;   /* 提示条永远在最上层 */
 }
 
+/* For Japanese, the font distributed with the panel is used. Monospaced text retains the existing Latin font, while Japanese characters use Noto Sans JP. */
+html:lang(ja) {
+  --font-ui: "Noto Sans JP Variable", "Yu Gothic UI", Meiryo, "Hiragino Sans", "Noto Sans CJK JP", sans-serif;
+  --font-mono: ui-monospace, "SF Mono", "Cascadia Mono", Consolas, "Liberation Mono", Menlo,
+               "Noto Sans JP Variable", monospace;
+}
+
 * { box-sizing: border-box; }
 html, body { margin: 0; padding: 0; }
 body {
