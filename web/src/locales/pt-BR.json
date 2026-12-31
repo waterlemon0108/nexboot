@@ -188,9 +188,9 @@
     "boot": {
       "computed": "Cliente \"{{name}}\" está utilizando uma identidade de placa de rede (NIC) calculada e desconectou-se logo após a inicialização. Se o Windows não tiver iniciado, colete novamente as evidências do cliente e, em seguida, realize uma nova inicialização.",
       "windows": "Verifique a tela de {{name}}: imagem \"{{image}}\" não foi relatado que o Windows iniciou (registrado em {{time}}). Somente após confirmar um problema, como o erro de sistema (bugcheck) 0x7B, verifique a adaptação na seção Modelos de hardware.",
-      "mode": "{{name}} Inicializado com {{firmware}}, mas a imagem {{image}} só é inicializada com {{other}}. Altere o firmware para {{other}} ou atribua uma imagem que seja inicializada com {{firmware}} (registrado em {{time}})",
-      "iscsi": "{{name}} Não foi possível anexar o disco do sistema (falha no logon iSCSI{{raw}}). Verifique o caminho para a porta TCP 3260 e o serviço iSCSI no servidor (registrado em {{time}})",
-      "disk": "{{name}} O disco do sistema foi conectado, mas não foi utilizado para a inicialização (imagem {{image}}{{raw}}). Execute novamente a verificação de integridade da imagem e compare o modo de inicialização com o firmware (registrado em {{time}})."
+      "mode": "{{name}} inicializado com {{firmware}}, mas a imagem {{image}} só é inicializada com {{other}}. Altere o firmware para {{other}} ou atribua uma imagem que seja inicializada com {{firmware}} (registrado em {{time}})",
+      "iscsi": "{{name}} não foi possível anexar o disco do sistema (falha no logon iSCSI{{raw}}). Verifique o caminho para a porta TCP 3260 e o serviço iSCSI no servidor (registrado em {{time}})",
+      "disk": "{{name}} o disco do sistema foi conectado, mas não foi utilizado para a inicialização (imagem {{image}}{{raw}}). Execute novamente a verificação de integridade da imagem e compare o modo de inicialização com o firmware (registrado em {{time}})."
     },
     "identity": {
       "failed": "Encerrar cliente \"{{name}}\" ({{mac}}), em seguida, corrija o modelo do hardware \"{{model}}\". A camada de identidade não foi concluída: {{error}}"
