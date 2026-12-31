@@ -36,7 +36,7 @@
     "signOut": "Sair",
     "console": "Console",
     "search": "Pesquisar servidores / clientes / imagens / alarmes...",
-    "alarmCount_one": "{{count}} alarmes",
+    "alarmCount_one": "{{count}} alarme",
     "alarmCount_other": "{{count}} alarmes",
     "healthy": "Saúde do sistema",
     "openAlarms": "Ver alarmes",
