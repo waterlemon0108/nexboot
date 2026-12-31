@@ -47,7 +47,7 @@
     "changeFailed": "Não foi possível alterar a senha",
     "oldPassword": "Senha atual",
     "newPassword": "Nova senha",
-    "passwordHint": "Pelo menos 6 acaracteres. Você precisará fazer login novamente",
+    "passwordHint": "Pelo menos 6 caracteres. Você precisará fazer login novamente",
     "submitting": "Enviando…",
     "notifications": "Notificações",
     "unread_one": "{{count}} não lidas",
