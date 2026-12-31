@@ -38,7 +38,7 @@
     "search": "Pesquisar servidores / clientes / imagens / alarmes...",
     "alarmCount_one": "{{count}} alarme",
     "alarmCount_other": "{{count}} alarmes",
-    "healthy": "Saúde do sistema",
+    "healthy": "Sistema íntegro",
     "openAlarms": "Ver alarmes",
     "fillPasswords": "Insira a senha atual e nova",
     "passwordTooShort": "A nova senha deve ter pelo menos 6 caracteres",
