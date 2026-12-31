@@ -50,7 +50,7 @@
     "passwordHint": "Pelo menos 6 caracteres. Você precisará fazer login novamente",
     "submitting": "Enviando…",
     "notifications": "Notificações",
-    "unread_one": "{{count}} não lidas",
+    "unread_one": "{{count}} não lida",
     "unread_other": "{{count}} não lidas",
     "noNotifications": "Sem notificações",
     "dismiss": "Clique para dispensar",
