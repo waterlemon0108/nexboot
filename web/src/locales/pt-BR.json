@@ -96,7 +96,7 @@
     "needCredentials": "Insira um nome de usuário e uma senha",
     "failed": "Falha ao entrar",
     "insecure": "Rede privada · HTTP simples",
-    "healthOk": "Saúde do sistema",
+    "healthOk": "Serviço íntegro",
     "healthChecking": "Verificando…",
     "healthBad": "Serviço indisponível",
     "healthDown": "Não é possível acessar o serviço",
